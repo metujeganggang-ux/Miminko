@@ -1,11 +1,24 @@
 # Miminko – jídlo a spánek
 
-Jednoduchá iPhone aplikace (PWA) pro záznam krmení a spánku miminka.
-Data se ukládají jen v telefonu (localStorage), žádné přihlášení, funguje i offline.
+iPhone aplikace (PWA) pro záznam krmení a spánku miminka. Bez přihlašování, funguje i offline.
+Volitelně sdílení dat mezi více telefony přes „kód rodiny“ (Firebase Firestore).
+
+Adresa: https://metujeganggang-ux.github.io/Miminko/
 
 ## Instalace na iPhone
-1. Nahraj obsah této složky na libovolný HTTPS hosting (GitHub Pages, Netlify, Cloudflare Pages…).
-2. Otevři adresu v **Safari** → tlačítko Sdílet → **Přidat na plochu**.
-3. Spouštěj z ikony na ploše (běží na celou obrazovku jako běžná aplikace).
+Otevři adresu v **Safari** → Sdílet → **Přidat na plochu**.
 
-Zálohu dat uděláš v aplikaci přes „⋯“ → Zálohovat data.
+## Zapnutí sdílení (jednorázově)
+1. https://console.firebase.google.com → **Create a project** (Analytics není potřeba).
+2. **Build → Authentication → Get started → Sign-in method → Anonymous → Enable**.
+3. **Build → Firestore Database → Create database** (lokace `eur3`, *production mode*).
+4. Ve Firestore na kartě **Rules** nahraď obsah souborem `firestore.rules` a dej **Publish**.
+5. **Project settings (ozubené kolo) → Your apps → Web (</>)** → zaregistruj aplikaci
+   a zkopíruj objekt `firebaseConfig` do `config.js` (`window.MIMINKO_FIREBASE = { ... }`).
+
+## Soubory
+- `index.html` – celá aplikace
+- `config.js` – připojení k Firebase (není tajné, data chrání pravidla a kód rodiny)
+- `firebase.js` – Firebase SDK (sbalený lokálně, aby fungoval offline)
+- `firestore.rules` – bezpečnostní pravidla databáze
+- `sw.js` – offline režim

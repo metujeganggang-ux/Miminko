@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Miminko</title>
+<script src="config.js"></script>
 <style>
 :root{
   --bg:#f2f2f7; --card:#ffffff; --card2:#f2f2f7; --text:#000; --sub:rgba(60,60,67,.6);
@@ -145,6 +146,18 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 .btn+.btn::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
 .btn.red{color:var(--red)}
 .note{font-size:13px;color:var(--sub);padding:0 16px;margin:-10px 0 18px;line-height:1.4}
+.eyebrow{display:flex;align-items:center;gap:8px}
+.sync{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;text-transform:none;letter-spacing:0;padding:2px 8px 2px 7px;border-radius:999px;background:var(--fill);color:var(--sub);transition:opacity .3s}
+.sync:empty{display:none}
+.sync i{width:7px;height:7px;border-radius:50%;background:var(--sub)}
+.sync.online i{background:var(--green)} .sync.offline i{background:var(--feed)} .sync.error i{background:var(--red)}
+.sync.connecting i{animation:blink 1s ease-in-out infinite}
+@keyframes blink{50%{opacity:.2}}
+.code{font:700 30px/1.1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.06em;text-align:center;padding:22px 12px 6px;user-select:all;-webkit-user-select:all}
+.codehint{text-align:center;font-size:13px;color:var(--sub);padding:0 16px 16px}
+.field input.codein{text-align:left;text-transform:uppercase;font-family:ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:.05em}
+.btn:disabled{opacity:.4}
+.list:not(.fx) .row{animation:none}
 .toast{position:fixed;left:50%;top:calc(var(--safe-t) + 12px);transform:translate(-50%,-140%);background:var(--card2);color:var(--text);padding:10px 18px;border-radius:999px;font-size:15px;font-weight:500;box-shadow:0 8px 30px rgba(0,0,0,.18);transition:transform .45s var(--ease);z-index:40;white-space:nowrap}
 .toast.on{transform:translate(-50%,0)}
 </style>
@@ -153,7 +166,7 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 
 <header>
   <div>
-    <div class="eyebrow" id="eyebrow"></div>
+    <div class="eyebrow"><span id="eyebrow"></span><span class="sync" id="sync"></span></div>
     <h1 id="title">Dnes</h1>
   </div>
   <div class="hbtns">
@@ -221,6 +234,115 @@ if (!db || !Array.isArray(db.entries)) db = { name:'', entries:[] };
 const persist = () => localStorage.setItem(KEY, JSON.stringify(db));
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
 
+/* ---------- sync (Firebase, sdílený rodinný kód) ---------- */
+const FKEY = 'miminko.family';
+let family = localStorage.getItem(FKEY) || null;
+let fb = null, fbLoading = null, unsubs = [], queue = [];
+let syncState = family ? 'connecting' : 'local';
+const CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const normCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
+function genCode(){ const a=new Uint32Array(12); crypto.getRandomValues(a); return [...a].map(x=>CODE_ABC[x%CODE_ABC.length]).join(''); }
+const withTimeout = (p, ms=12000) => Promise.race([p, new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
+
+function fbInit(){
+  if (fb) return Promise.resolve(fb);
+  if (!fbLoading) fbLoading = (async () => {
+    const cfg = window.MIMINKO_FIREBASE; if (!cfg) throw new Error('nocfg');
+    const api = await import('./firebase.js');
+    const app = api.initializeApp(cfg);
+    const fs = api.initializeFirestore(app, { localCache: api.persistentLocalCache({ tabManager: api.persistentMultipleTabManager() }) });
+    const auth = api.getAuth(app);
+    if (cfg.emulator){ api.connectFirestoreEmulator(fs, cfg.emulator, 8080); api.connectAuthEmulator(auth, `http://${cfg.emulator}:9099`, {disableWarnings:true}); }
+    const user = await new Promise(r => { const u = api.onAuthStateChanged(auth, x => { u(); r(x); }); });
+    if (!user) await withTimeout(api.signInAnonymously(auth));
+    fb = { api, fs, auth };
+    queue.splice(0).forEach(fn => fn());
+    return fb;
+  })().catch(e => { fbLoading = null; throw e; });
+  return fbLoading;
+}
+const famRef = code => fb.api.doc(fb.fs, 'families', code);
+const entRef = (code,id) => fb.api.doc(fb.fs, 'families', code, 'entries', id);
+const clean = e => JSON.parse(JSON.stringify(e));
+function remote(fn){ if (!family) return; const code = family; const run = () => fn(code).catch(err => { console.error(err); setSync('error'); }); fb ? run() : queue.push(run); }
+
+function setSync(st){
+  syncState = st;
+  if ($('#codeState')) $('#codeState').textContent = stateText();
+  const el = $('#sync'); if (!el) return;
+  if (!family || st==='local' || st==='nocfg'){ el.textContent=''; el.className='sync'; return; }
+  el.className = 'sync '+st;
+  el.innerHTML = '<i></i>'+({online:'Sdíleno',offline:'Offline',connecting:'Připojuji',error:'Chyba sync'})[st];
+}
+let lastSig = '';
+function onRemote(){
+  const sig = JSON.stringify(db);
+  persist();
+  if (sig!==lastSig){ lastSig = sig; render(); }
+}
+async function startSync(){
+  unsubs.splice(0).forEach(u=>u());
+  if (!family){ setSync('local'); return; }
+  setSync('connecting');
+  try { await fbInit(); } catch(e){ console.error(e); setSync(e.message==='nocfg'?'nocfg':'error'); if (e.message!=='nocfg') setTimeout(startSync, 15000); return; }
+  const { api, fs } = fb, code = family;
+  unsubs.push(api.onSnapshot(api.collection(fs,'families',code,'entries'), { includeMetadataChanges:true }, snap => {
+    if (family!==code) return;
+    db.entries = snap.docs.map(d => d.data()).filter(e => e && e.id && e.date && (e.kind==='feed' ? e.time : e.kind==='sleep' && e.start));
+    setSync(snap.metadata.fromCache ? 'offline' : 'online');
+    onRemote();
+  }, err => { console.error(err); setSync('error'); }));
+  unsubs.push(api.onSnapshot(famRef(code), d => {
+    if (family!==code || !d.exists()) return;
+    db.name = d.data().name || ''; onRemote();
+  }, err => console.error(err)));
+}
+async function uploadAll(code, entries){
+  for (let i=0; i<entries.length; i+=400){
+    const b = fb.api.writeBatch(fb.fs);
+    entries.slice(i,i+400).forEach(e => b.set(entRef(code,e.id), clean(e)));
+    await withTimeout(b.commit(), 30000);
+  }
+}
+async function createFamily(){
+  await fbInit();
+  const code = genCode();
+  await withTimeout(fb.api.setDoc(famRef(code), { name: db.name||'', created: fb.api.serverTimestamp() }));
+  await uploadAll(code, db.entries);
+  family = code; localStorage.setItem(FKEY, code); startSync();
+}
+async function joinFamily(code){
+  await fbInit();
+  const snap = await withTimeout(fb.api.getDoc(famRef(code)));
+  if (!snap.exists()) throw new Error('notfound');
+  if (db.entries.length && confirm(`V tomto telefonu je ${db.entries.length} vlastních záznamů. Přidat je do sdílených dat?\n\n(Zrušit = nepřidávat, v telefonu se zobrazí jen sdílená data.)`))
+    await uploadAll(code, db.entries);
+  family = code; localStorage.setItem(FKEY, code); startSync();
+}
+function leaveFamily(){ unsubs.splice(0).forEach(u=>u()); family=null; localStorage.removeItem(FKEY); setSync('local'); render(); }
+
+/* všechny změny dat jdou přes tyto funkce */
+function saveEntry(e){
+  const i=db.entries.findIndex(x=>x.id===e.id); if(i>=0) db.entries[i]=e; else db.entries.push(e);
+  persist(); remote(code => fb.api.setDoc(entRef(code,e.id), clean(e)));
+}
+function removeEntry(id){
+  db.entries = db.entries.filter(x=>x.id!==id);
+  persist(); remote(code => fb.api.deleteDoc(entRef(code,id)));
+}
+function saveName(name){
+  db.name = name; persist(); remote(code => fb.api.setDoc(famRef(code), { name }, { merge:true }));
+}
+function replaceAll(entries){
+  const old = db.entries; db.entries = entries; persist();
+  remote(async code => {
+    const keep = new Set(entries.map(e=>e.id));
+    const dels = old.filter(e=>!keep.has(e.id));
+    for (let i=0;i<dels.length;i+=400){ const b=fb.api.writeBatch(fb.fs); dels.slice(i,i+400).forEach(e=>b.delete(entRef(code,e.id))); b.commit().catch(err=>{console.error(err);setSync('error');}); }
+    for (let i=0;i<entries.length;i+=400){ const b=fb.api.writeBatch(fb.fs); entries.slice(i,i+400).forEach(e=>b.set(entRef(code,e.id),clean(e))); b.commit().catch(err=>{console.error(err);setSync('error');}); }
+  });
+}
+
 const FEED_TYPES = {
   bottle: { label:'Lahev',   unit:'ml',  step:10, def:90,  chips:[60,90,120,150,180,210] },
   breast: { label:'Kojení',  unit:'min', step:1,  def:15,  chips:[5,10,15,20,30] },
@@ -240,6 +362,7 @@ const entriesFor = k => db.entries.filter(e => e.date===k)
 /* ---------- state ---------- */
 let sel = dkey(new Date());
 let weekAnchor = null;
+let lastSel = null;
 
 /* ---------- render ---------- */
 const fWeekday = new Intl.DateTimeFormat('cs-CZ',{weekday:'long'});
@@ -288,11 +411,12 @@ function render(dir){
     if (!live.firstElementChild) live.innerHTML = `<div class="live"><div class="moon">🌙</div><div class="t"><b id="liveT"></b><span id="liveS"></span></div><button class="tap" id="wake">Probudil(a) se</button></div>`;
     $('#liveT').textContent = 'Spí '+fmtDur(sleepMin(og));
     $('#liveS').textContent = 'od '+og.start+(og.date!==today?' ('+fromKey(og.date).getDate()+'. '+(fromKey(og.date).getMonth()+1)+'.)':'');
-    $('#wake').onclick = () => { og.end = nowHM(); persist(); toast('Probuzení uloženo · '+fmtDur(sleepMin(og))); render(); };
+    $('#wake').onclick = () => { og.end = nowHM(); saveEntry(og); toast('Probuzení uloženo · '+fmtDur(sleepMin(og))); render(); };
   } else live.innerHTML = '';
 
   $('#cnt').textContent = list.length ? list.length+' '+(list.length===1?'záznam':list.length<5?'záznamy':'záznamů') : '';
-  $('#list').innerHTML = list.length ? `<div class="list">${list.map((e,i)=>{
+  const fx = lastSel!==sel; lastSel = sel;
+  $('#list').innerHTML = list.length ? `<div class="list${fx?' fx':''}">${list.map((e,i)=>{
     if (e.kind==='feed'){
       const t = FEED_TYPES[e.type]||FEED_TYPES.bottle;
       return `<button class="row" style="animation-delay:${i*30}ms" data-id="${e.id}"><div class="ic feed">${e.type==='breast'?'🤱':e.type==='solid'?'🥣':'🍼'}</div>
@@ -354,7 +478,7 @@ function feedSheet(entry){
     ${entry?'<button class="danger tap" id="del">Smazat záznam</button>':''}
   `, () => {
     e.date = $('#fdate').value || e.date; e.time = $('#ftime').value || e.time; e.note = $('#fnote').value.trim();
-    upsert(e); sel = e.date; toast(entry?'Uloženo':'Jídlo přidáno ✓');
+    saveEntry(e); sel = e.date; toast(entry?'Uloženo':'Jídlo přidáno ✓');
   });
   const draw = () => {
     const t = FEED_TYPES[e.type];
@@ -395,7 +519,7 @@ function sleepSheet(entry){
   `, () => {
     e.date=$('#sdate').value||e.date; e.start=$('#sstart').value||e.start; e.end = still ? null : ($('#send').value||nowHM()); e.note=$('#snote').value.trim();
     if (still){ const og=ongoing(); if (og && og.id!==e.id){ toast('Už běží jiný spánek'); return false; } }
-    upsert(e); sel=e.date; toast(still?'Dobrou noc 🌙':(entry?'Uloženo':'Spánek přidán ✓'));
+    saveEntry(e); sel=e.date; toast(still?'Dobrou noc 🌙':(entry?'Uloženo':'Spánek přidán ✓'));
   }, !entry && isToday ? 'Spustit' : 'Uložit');
   const upd = () => {
     $('#still').classList.toggle('on', still);
@@ -411,10 +535,9 @@ function sleepSheet(entry){
   if (entry) $('#del').onclick = () => del(e.id);
 }
 
-function upsert(e){ const i=db.entries.findIndex(x=>x.id===e.id); if(i>=0) db.entries[i]=e; else db.entries.push(e); }
 function del(id){
   if (!confirm('Opravdu smazat tento záznam?')) return;
-  db.entries = db.entries.filter(x=>x.id!==id); persist(); closeSheet(); render(); toast('Smazáno');
+  removeEntry(id); closeSheet(); render(); toast('Smazáno');
 }
 
 /* settings */
@@ -422,17 +545,69 @@ function settingsSheet(){
   const n = db.entries.length;
   openSheet('Nastavení', `
     <div class="group"><div class="field"><label>Jméno miminka</label><input type="text" id="bname" placeholder="např. Ema" value="${esc(db.name||'')}"></div></div>
+    <div class="sec" style="margin-top:4px;font-size:17px">Sdílení s partnerem</div>
+    <div id="share"></div>
     <div class="group">
       <button class="btn tap" id="exp">Zálohovat data (export)</button>
       <button class="btn tap" id="imp">Obnovit ze zálohy (import)</button>
     </div>
-    <p class="note">Všechna data (${n} záznamů) jsou uložená jen v tomto telefonu. Občas si udělej zálohu – soubor můžeš uložit do Souborů nebo poslat do iCloudu.</p>
+    <p class="note"><span id="dataNote">${dataNote()}</span> Občas si udělej zálohu – soubor můžeš uložit do Souborů nebo iCloudu.</p>
     <div class="group"><button class="btn red tap" id="wipe">Smazat všechna data</button></div>
-  `, () => { db.name=$('#bname').value.trim(); toast('Uloženo'); }, 'Hotovo');
+  `, () => { const nm=$('#bname').value.trim(); if (nameDirty && nm!==(db.name||'')) saveName(nm); toast('Uloženo'); }, 'Hotovo');
+  let nameDirty = false; $('#bname').addEventListener('input', () => nameDirty = true);
+  drawShare();
   $('#exp').onclick = exportData;
   $('#imp').onclick = () => $('#importFile').click();
-  $('#wipe').onclick = () => { if (confirm('Smazat VŠECHNA data? Tohle nejde vrátit.')){ db={name:db.name,entries:[]}; persist(); closeSheet(); render(); toast('Vše smazáno'); } };
+  $('#wipe').onclick = () => { if (confirm(family?'Smazat VŠECHNA sdílená data? Zmizí i partnerovi. Tohle nejde vrátit.':'Smazat VŠECHNA data? Tohle nejde vrátit.')){ replaceAll([]); closeSheet(); render(); toast('Vše smazáno'); } };
 }
+const stateText = () => ({online:'synchronizováno',offline:'offline – odešle se později',connecting:'připojuji…',error:'chyba připojení'})[syncState]||'—';
+const dataNote = () => family?'Data jsou sdílená a uložená i v tomto telefonu, takže aplikace funguje i bez internetu.':'Všechna data ('+db.entries.length+' záznamů) jsou uložená jen v tomto telefonu.';
+const fmtCode = c => c.replace(/(.{4})(?=.)/g,'$1-');
+function drawShare(){
+  const box = $('#share'); if (!box) return;
+  if ($('#dataNote')) $('#dataNote').textContent = dataNote();
+  if (!window.MIMINKO_FIREBASE){
+    box.innerHTML = `<p class="note" style="margin:0 0 18px">Sdílení zatím není nastavené (chybí připojení k databázi).</p>`; return;
+  }
+  if (family){
+    box.innerHTML = `<div class="group">
+        <div class="code">${fmtCode(family)}</div>
+        <div class="codehint">Kód vaší rodiny · stav: <span id="codeState">${stateText()}</span></div>
+        <button class="btn tap" id="shareCode">Poslat kód partnerovi</button>
+        <button class="btn red tap" id="leave">Odpojit tento telefon</button>
+      </div>
+      <p class="note">Partner si na svém iPhonu otevře Nastavení → Připojit se kódem a zadá tento kód. Kdo zná kód, vidí data – nesdílej ho s nikým dalším.</p>`;
+    $('#shareCode').onclick = async () => {
+      const text = `Kód do aplikace Miminko: ${fmtCode(family)}\n${location.origin+location.pathname}`;
+      try { if (navigator.share) { await navigator.share({text}); return; } } catch(e){ if (e.name==='AbortError') return; }
+      try { await navigator.clipboard.writeText(text); toast('Kód zkopírován'); } catch { prompt('Zkopíruj kód:', fmtCode(family)); }
+    };
+    $('#leave').onclick = () => { if (confirm('Odpojit tento telefon od sdílených dat? Data zůstanou partnerovi i v tomto telefonu, jen se přestanou synchronizovat.')){ leaveFamily(); drawShare(); toast('Odpojeno'); } };
+    return;
+  }
+  box.innerHTML = `<div class="group">
+      <button class="btn tap" id="create">Vytvořit sdílená data</button>
+      <div class="field"><input type="text" class="codein" id="joinCode" placeholder="Kód od partnera" autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+      <button class="btn tap" id="join">Připojit se kódem</button>
+    </div>
+    <p class="note">Jeden z vás vytvoří sdílená data a druhému pošle kód. Pak budete oba zapisovat do stejných dat a uvidíte je hned.</p>`;
+  $('#create').onclick = async ev => {
+    const b=ev.currentTarget; b.disabled=true; b.textContent='Vytvářím…';
+    try { await createFamily(); toast('Sdílení zapnuto ✓'); drawShare(); }
+    catch(e){ console.error(e); alert(errText(e)); b.disabled=false; b.textContent='Vytvořit sdílená data'; }
+  };
+  $('#join').onclick = async ev => {
+    const code = normCode($('#joinCode').value);
+    if (code.length!==12){ alert('Kód má 12 znaků, např. ABCD-EFGH-JKLM.'); return; }
+    const b=ev.currentTarget; b.disabled=true; b.textContent='Připojuji…';
+    try { await joinFamily(code); toast('Připojeno ✓'); drawShare(); }
+    catch(e){ console.error(e); alert(errText(e)); b.disabled=false; b.textContent='Připojit se kódem'; }
+  };
+}
+const errText = e => e && e.message==='notfound' ? 'Takový kód neexistuje. Zkontroluj ho prosím.'
+  : e && e.message==='timeout' ? 'Nepodařilo se spojit se serverem. Jsi připojený k internetu?'
+  : 'Něco se nepovedlo: '+(e && (e.code||e.message) || e);
+
 async function exportData(){
   const name = `miminko-zaloha-${dkey(new Date())}.json`;
   const blob = new Blob([JSON.stringify(db,null,2)],{type:'application/json'});
@@ -448,7 +623,7 @@ $('#importFile').onchange = async ev => {
     const data = JSON.parse(await f.text());
     if (!data || !Array.isArray(data.entries)) throw 0;
     if (!confirm(`Načíst zálohu s ${data.entries.length} záznamy? Současná data budou nahrazena.`)) return;
-    db = { name: data.name||'', entries: data.entries }; persist(); closeSheet(); render(); toast('Záloha obnovena ✓');
+    replaceAll(data.entries); if (data.name) saveName(data.name); closeSheet(); render(); toast('Záloha obnovena ✓');
   } catch { alert('Tohle není platný soubor se zálohou.'); }
 };
 
@@ -484,6 +659,7 @@ setInterval(() => { if (!sheet.classList.contains('on')) render(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !sheet.classList.contains('on')) render(); });
 
 render();
+startSync();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 </script>

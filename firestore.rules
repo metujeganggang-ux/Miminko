@@ -1,0 +1,17 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Rodinu lze číst/zapisovat jen se znalostí jejího 12místného kódu.
+    // Seznam všech rodin vypsat nejde (chybí "list").
+    match /families/{fid} {
+      allow get, create, update: if request.auth != null && fid.size() == 12;
+      match /entries/{eid} {
+        allow read, delete: if request.auth != null;
+        allow create, update: if request.auth != null
+          && request.resource.data.id == eid
+          && request.resource.data.kind in ['feed', 'sleep']
+          && request.resource.size() <= 12;
+      }
+    }
+  }
+}
