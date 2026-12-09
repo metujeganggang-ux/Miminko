@@ -1,5 +1,5 @@
-const CACHE = 'miminko-v4';
-const FILES = ['./', 'index.html', 'config.js', 'firebase.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'miminko-v5';
+const FILES = ['./', 'index.html', 'config.js', 'firebase.js', 'manifest.webmanifest', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'pdf/jspdf.umd.min.js', 'pdf/jspdf.plugin.autotable.min.js', 'pdf/roboto-regular.ttf', 'pdf/roboto-bold.ttf'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 // Jen vlastní soubory aplikace: síť napřed (kvůli aktualizacím), cache jako záloha offline.

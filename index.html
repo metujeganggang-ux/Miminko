@@ -19,6 +19,7 @@
   --sep:rgba(60,60,67,.18); --fill:rgba(118,118,128,.12); --blur:rgba(249,249,249,.8);
   --accent:#ff7a59; --feed:#ff9500; --feedbg:rgba(255,149,0,.14);
   --sleep:#5e5ce6; --sleepbg:rgba(94,92,230,.14); --red:#ff3b30; --green:#34c759;
+  --sick:#ff2d55; --sickbg:rgba(255,45,85,.13);
   --ease:cubic-bezier(.32,.72,0,1);
   --safe-b:env(safe-area-inset-bottom); --safe-t:env(safe-area-inset-top);
 }
@@ -27,11 +28,16 @@
     --bg:#000; --card:#1c1c1e; --card2:#2c2c2e; --text:#fff; --sub:rgba(235,235,245,.6);
     --sep:rgba(84,84,88,.6); --fill:rgba(118,118,128,.24); --blur:rgba(22,22,24,.8);
     --feed:#ff9f0a; --feedbg:rgba(255,159,10,.2); --sleep:#7d7aff; --sleepbg:rgba(125,122,255,.22);
+    --sick:#ff375f; --sickbg:rgba(255,55,95,.2);
   }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
-html,body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior-y:none}
-body{min-height:100vh;padding-bottom:calc(110px + var(--safe-b))}
+html,body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none}
+/* Stránka sama nescrolluje – scrolluje jen #scroller. Spodní lišta je obyčejný
+   prvek pod ním, takže na iPhonu při scrollu „neuletí“ (chyba position:fixed). */
+html,body{height:100%;overflow:hidden}
+body{position:fixed;inset:0;display:flex;flex-direction:column}
+#scroller{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:24px}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 input,textarea{font:inherit;color:inherit}
 .tap{transition:transform .18s var(--ease),opacity .18s}
@@ -101,9 +107,25 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 .empty div{font-size:40px;margin-bottom:8px}
 
 /* bottom bar */
-.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + var(--safe-b));display:flex;gap:10px;background:var(--blur);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid var(--sep);z-index:10}
-.bar button{flex:1;height:52px;border-radius:14px;font-size:17px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;color:#fff}
-.bar .bf{background:var(--feed)} .bar .bs{background:var(--sleep)}
+.bar{flex:none;position:relative;padding:12px 16px calc(12px + var(--safe-b));display:flex;gap:8px;background:var(--bg);border-top:.5px solid var(--sep);z-index:10}
+.bar button{flex:1;min-width:0;height:52px;border-radius:14px;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;color:#fff;white-space:nowrap}
+.bar .bf{background:var(--feed)} .bar .bs{background:var(--sleep)} .bar .bk{background:var(--sick)}
+
+/* nemoc */
+.ic.sick{background:var(--sickbg)}
+.row .tm.hot{color:var(--sick);font-weight:600}
+.medline{margin-top:12px;background:var(--card);border-radius:14px;padding:11px 14px;display:flex;align-items:center;gap:10px;font-size:15px;animation:pop .45s var(--ease)}
+.medline .e{font-size:20px}
+.medline .t{flex:1;min-width:0}
+.medline .t b{font-weight:600}
+.medline .t span{display:block;font-size:13px;color:var(--sub);margin-top:1px}
+.medline.hot{box-shadow:inset 0 0 0 1.5px var(--sick)}
+.amount .v.temp{min-width:170px}
+.field input.wide{text-align:right}
+.medchips{justify-content:flex-start;padding:0 12px 12px}
+.pdfbtn{width:100%;margin-top:14px;background:var(--card);border-radius:14px;height:48px;color:var(--accent);font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
+.big{width:100%;height:52px;border-radius:14px;background:var(--accent);color:#fff;font-size:17px;font-weight:600}
+.big:disabled{opacity:.5}
 
 /* sheet */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);opacity:0;pointer-events:none;transition:opacity .35s var(--ease);z-index:20}
@@ -163,7 +185,7 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 </style>
 </head>
 <body>
-
+<div id="scroller">
 <header>
   <div>
     <div class="eyebrow"><span id="eyebrow"></span><span class="sync" id="sync"></span></div>
@@ -189,13 +211,17 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 <main class="wrap">
   <div id="live"></div>
   <div class="stats" id="stats"></div>
+  <div id="med"></div>
   <div class="sec">Záznamy <span id="cnt"></span></div>
   <div id="list"></div>
+  <button class="pdfbtn tap" id="pdfBtn">📄 PDF pro lékaře</button>
 </main>
+</div>
 
 <div class="bar">
   <button class="bf tap" id="addFeed">🍼 Jídlo</button>
   <button class="bs tap" id="addSleep">🌙 Spánek</button>
+  <button class="bk tap" id="addSick">🤒 Nemoc</button>
 </div>
 
 <div class="scrim" id="scrim"></div>
@@ -249,7 +275,7 @@ const CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const normCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
 function genCode(){ const a=new Uint32Array(12); crypto.getRandomValues(a); return [...a].map(x=>CODE_ABC[x%CODE_ABC.length]).join(''); }
 const withTimeout = (p, ms=12000) => Promise.race([p, new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),ms))]);
-const validEntry = e => e && e.id && e.date && (e.kind==='feed' ? e.time : e.kind==='sleep' && e.start);
+const validEntry = e => e && e.id && e.date && (e.kind==='feed' || e.kind==='sick' ? e.time : e.kind==='sleep' && e.start);
 
 function fbInit(){
   if (fb) return Promise.resolve(fb);
@@ -390,8 +416,15 @@ function sleepMin(e){
   let d = toMin(e.end) - toMin(e.start); if (d < 0) d += 1440; return d;
 }
 const ongoing = () => db.entries.find(e => e.kind==='sleep' && !e.end);
+const timeOf = e => e.kind==='sleep' ? e.start : e.time;
 const entriesFor = k => db.entries.filter(e => e.date===k)
-  .sort((a,b) => toMin(a.kind==='feed'?a.time:a.start) - toMin(b.kind==='feed'?b.time:b.start));
+  .sort((a,b) => toMin(timeOf(a)) - toMin(timeOf(b)));
+const stamp = e => { const t = fromKey(e.date); const [h,m] = timeOf(e).split(':').map(Number); t.setHours(h,m,0,0); return t.getTime(); };
+const fmtTemp = t => (+t).toFixed(1).replace('.',',');
+const hasTemp = e => e.temp!=null && e.temp!=='';
+const sickTitle = e => [hasTemp(e) ? fmtTemp(e.temp)+' °C' : '', e.med ? e.med+(e.dose?' '+e.dose:'') : ''].filter(Boolean).join(' · ') || 'Nemoc';
+// poslední podaný lék (ne v budoucnu)
+const lastMed = () => db.entries.filter(e => e.kind==='sick' && e.med && stamp(e)<=Date.now()).sort((a,b)=>stamp(b)-stamp(a))[0];
 
 /* ---------- state ---------- */
 let sel = dkey(new Date());
@@ -448,6 +481,20 @@ function render(dir){
     $('#wake').onclick = () => { og.end = nowHM(); saveEntry(og); toast('Probuzení uloženo · '+fmtDur(sleepMin(og))); render(); };
   } else live.innerHTML = '';
 
+  // nemoc: poslední lék (dnes) + nejvyšší teplota vybraného dne
+  const sicks = list.filter(e=>e.kind==='sick');
+  const temps = sicks.filter(hasTemp).map(e=>+e.temp);
+  const lm = sel===today ? lastMed() : null;
+  const lmAgo = lm ? (Date.now()-stamp(lm))/60000 : Infinity;
+  let medHtml = '';
+  if (lm && lmAgo < 24*60)
+    medHtml += `<div class="medline"><div class="e">💊</div><div class="t"><b>${esc(lm.med)}${lm.dose?' '+esc(lm.dose):''}</b> v ${lm.time}${lm.date!==today?' (včera)':''}<span>před ${fmtDur(lmAgo)}</span></div></div>`;
+  if (temps.length){
+    const mx = Math.max(...temps);
+    medHtml += `<div class="medline${mx>=38?' hot':''}"><div class="e">🌡️</div><div class="t">Nejvyšší teplota <b>${fmtTemp(mx)} °C</b><span>${temps.length}× měřeno${sicks.filter(e=>e.med).length?' · '+sicks.filter(e=>e.med).length+'× lék':''}</span></div></div>`;
+  }
+  $('#med').innerHTML = medHtml;
+
   $('#cnt').textContent = list.length ? list.length+' '+(list.length===1?'záznam':list.length<5?'záznamy':'záznamů') : '';
   const fx = lastSel!==sel; lastSel = sel;
   $('#list').innerHTML = list.length ? `<div class="list${fx?' fx':''}">${list.map((e,i)=>{
@@ -457,10 +504,16 @@ function render(dir){
         <div class="m"><div class="ti">${t.label}${e.amount?` · ${e.amount} ${t.unit}`:''}</div>${e.note?`<div class="su">${esc(e.note)}</div>`:''}</div>
         <div class="tm">${e.time}</div><div class="chev">›</div></button>`;
     }
+    if (e.kind==='sick'){
+      const hot = hasTemp(e) && +e.temp>=38;
+      return `<button class="row" style="animation-delay:${i*30}ms" data-id="${e.id}"><div class="ic sick">${e.med?'💊':'🌡️'}</div>
+        <div class="m"><div class="ti">${esc(sickTitle(e))}</div>${e.note?`<div class="su">${esc(e.note)}</div>`:''}</div>
+        <div class="tm${hot?' hot':''}">${e.time}</div><div class="chev">›</div></button>`;
+    }
     return `<button class="row" style="animation-delay:${i*30}ms" data-id="${e.id}"><div class="ic sleep">${e.end?'😴':'🌙'}</div>
       <div class="m"><div class="ti">Spánek · ${fmtDur(sleepMin(e))}</div><div class="su">${e.end?'':'stále spí · '}${e.note?esc(e.note):''}</div></div>
       <div class="tm">${e.start}–${e.end||'…'}</div><div class="chev">›</div></button>`;
-  }).join('')}</div>` : `<div class="empty"><div>🍼</div>Pro tento den zatím nic.<br>Přidej jídlo nebo spánek dole.</div>`;
+  }).join('')}</div>` : `<div class="empty"><div>🍼</div>Pro tento den zatím nic.<br>Přidej jídlo, spánek nebo nemoc dole.</div>`;
   // drop empty subtitle lines
   document.querySelectorAll('.row .su').forEach(n=>{ if(!n.textContent.trim().replace(/·/g,'').trim()) n.remove(); else n.textContent=n.textContent.replace(/ · $/,''); });
 }
@@ -569,6 +622,58 @@ function sleepSheet(entry){
   if (entry) $('#del').onclick = () => del(e.id);
 }
 
+/* nemoc: teplota a/nebo podaný lék */
+function sickSheet(entry){
+  const prev = [...db.entries].filter(x=>x.kind==='sick').sort((a,b)=>stamp(b)-stamp(a));
+  const lastT = prev.find(hasTemp);
+  const e = entry ? {...entry} : { id:uid(), kind:'sick', date:sel, time: sel===dkey(new Date()) ? nowHM() : '12:00', temp:null, med:'', dose:'', note:'' };
+  let useT = entry ? hasTemp(e) : true;
+  let useM = entry ? !!e.med : false;
+  let t = hasTemp(e) ? +e.temp : (lastT ? +lastT.temp : 37.5);
+  // naposledy použité léky (jméno + dávka) jako rychlá volba
+  const meds = []; prev.forEach(x => { if (x.med && !meds.some(m=>m.med===x.med)) meds.push({med:x.med, dose:x.dose||''}); });
+  openSheet(entry?'Upravit záznam':'Nemoc', `
+    <div class="group">
+      <div class="field"><label>Den</label><input type="date" id="kdate" value="${e.date}"></div>
+      <div class="field"><label>Čas</label><input type="time" id="ktime" value="${e.time}"></div>
+    </div>
+    <div class="group">
+      <div class="field"><label>🌡️ Teplota</label><button class="switch" id="useT" aria-label="Teplota"></button></div>
+      <div id="tbox"><div class="amount"><button class="pm tap" id="tminus">−</button><div class="v temp"><span id="tval"></span><small>°C</small></div><button class="pm tap" id="tplus">+</button></div></div>
+    </div>
+    <div class="group">
+      <div class="field"><label>💊 Podán lék</label><button class="switch" id="useM" aria-label="Lék"></button></div>
+      <div id="mbox">
+        <div class="field"><label>Lék</label><input type="text" class="wide" id="kmed" placeholder="název léku" value="${esc(e.med||'')}" autocomplete="off"></div>
+        <div class="field"><label>Dávka</label><input type="text" class="wide" id="kdose" placeholder="např. 2,5 ml" value="${esc(e.dose||'')}" autocomplete="off"></div>
+        ${meds.length?`<div class="chips medchips" id="medchips">${meds.slice(0,6).map((m,i)=>`<button class="chip tap" data-i="${i}">${esc(m.med)}${m.dose?' '+esc(m.dose):''}</button>`).join('')}</div>`:''}
+      </div>
+    </div>
+    <div class="group"><div class="field"><label>Poznámka</label><input type="text" id="knote" placeholder="např. zvracení, kašel" value="${esc(e.note||'')}"></div></div>
+    ${entry?'<button class="danger tap" id="del">Smazat záznam</button>':''}
+  `, () => {
+    const med = $('#kmed').value.trim();
+    if (!useT && !(useM && med)){ toast(useM ? 'Napiš název léku' : 'Zapni teplotu nebo lék'); return false; }
+    e.date = $('#kdate').value || e.date; e.time = $('#ktime').value || e.time; e.note = $('#knote').value.trim();
+    e.temp = useT ? Math.round(t*10)/10 : null;
+    e.med = useM ? med : ''; e.dose = useM ? $('#kdose').value.trim() : '';
+    saveEntry(e); sel = e.date; toast(entry?'Uloženo':'Záznam přidán ✓');
+  });
+  const draw = () => {
+    $('#useT').classList.toggle('on', useT); $('#tbox').style.display = useT?'':'none';
+    $('#useM').classList.toggle('on', useM); $('#mbox').style.display = useM?'':'none';
+    $('#tval').textContent = fmtTemp(t);
+    $('#tval').style.color = t>=38 ? 'var(--sick)' : '';
+  };
+  $('#useT').onclick = () => { useT=!useT; draw(); };
+  $('#useM').onclick = () => { useM=!useM; draw(); if (useM && !$('#kmed').value) $('#kmed').focus(); };
+  const bump = s => { t = Math.min(43, Math.max(34, Math.round((t + s*0.1)*10)/10)); draw(); };
+  holdRepeat($('#tminus'), ()=>bump(-1)); holdRepeat($('#tplus'), ()=>bump(1));
+  if ($('#medchips')) $('#medchips').querySelectorAll('.chip').forEach(b => b.onclick = () => { const m=meds[+b.dataset.i]; $('#kmed').value=m.med; $('#kdose').value=m.dose; });
+  draw();
+  if (entry) $('#del').onclick = () => del(e.id);
+}
+
 function del(id){
   if (!confirm('Opravdu smazat tento záznam?')) return;
   removeEntry(id); closeSheet(); render(); toast('Smazáno');
@@ -581,6 +686,7 @@ function settingsSheet(){
     <div class="group"><div class="field"><label>Jméno miminka</label><input type="text" id="bname" placeholder="např. Ema" value="${esc(db.name||'')}"></div></div>
     <div class="sec" style="margin-top:4px;font-size:17px">Sdílení s partnerem</div>
     <div id="share"></div>
+    <div class="group"><button class="btn tap" id="pdfS">📄 PDF pro lékaře</button></div>
     <div class="group">
       <button class="btn tap" id="exp">Zálohovat data (export)</button>
       <button class="btn tap" id="imp">Obnovit ze zálohy (import)</button>
@@ -591,6 +697,7 @@ function settingsSheet(){
   let nameDirty = false; $('#bname').addEventListener('input', () => nameDirty = true);
   drawShare();
   $('#exp').onclick = exportData;
+  $('#pdfS').onclick = pdfSheet;
   $('#imp').onclick = () => $('#importFile').click();
   $('#wipe').onclick = () => { if (confirm(family?'Smazat VŠECHNA sdílená data? Zmizí i partnerovi. Tohle nejde vrátit.':'Smazat VŠECHNA data? Tohle nejde vrátit.')){ replaceAll([]); closeSheet(); render(); toast('Vše smazáno'); } };
 }
@@ -661,6 +768,197 @@ $('#importFile').onchange = async ev => {
   } catch { alert('Tohle není platný soubor se zálohou.'); }
 };
 
+/* ---------- PDF pro lékaře ---------- */
+function pdfSheet(){
+  const today = dkey(new Date());
+  const sickDays = [...new Set(db.entries.filter(e=>e.kind==='sick').map(e=>e.date))].sort();
+  let to = today, from = dkey(addDays(new Date(), -6));
+  const opt = { sum:true, sick:true, detail:false };
+  openSheet('PDF pro lékaře', `
+    <div class="chips" id="rchips" style="padding-top:0">
+      <button class="chip tap" data-d="3">3 dny</button><button class="chip tap on" data-d="7">7 dní</button>
+      <button class="chip tap" data-d="14">14 dní</button><button class="chip tap" data-d="30">30 dní</button>
+      ${sickDays.length?'<button class="chip tap" data-d="sick">Od začátku nemoci</button>':''}
+    </div>
+    <div class="group">
+      <div class="field"><label>Od</label><input type="date" id="pfrom" value="${from}"></div>
+      <div class="field"><label>Do</label><input type="date" id="pto" value="${to}"></div>
+    </div>
+    <div class="group">
+      <div class="field"><label>Teplota a léky</label><button class="switch" data-o="sick"></button></div>
+      <div class="field"><label>Souhrn po dnech</label><button class="switch" data-o="sum"></button></div>
+      <div class="field"><label>Všechny záznamy podrobně</label><button class="switch" data-o="detail"></button></div>
+    </div>
+    <p class="note" id="pinfo"></p>
+    <button class="big tap" id="pmake">Vytvořit PDF</button>
+  `, null);
+  const info = () => {
+    from = $('#pfrom').value || from; to = $('#pto').value || to;
+    if (from>to) [from,to] = [to,from];
+    const n = db.entries.filter(e=>e.date>=from && e.date<=to).length;
+    $('#pinfo').textContent = `V období je ${n} záznamů. PDF pak můžeš poslat e-mailem, přes WhatsApp nebo uložit do Souborů.`;
+    document.querySelectorAll('#sbody .switch').forEach(s => s.classList.toggle('on', opt[s.dataset.o]));
+  };
+  document.querySelectorAll('#sbody .switch').forEach(s => s.onclick = () => { opt[s.dataset.o] = !opt[s.dataset.o]; info(); });
+  $('#rchips').querySelectorAll('.chip').forEach(b => b.onclick = () => {
+    $('#rchips').querySelectorAll('.chip').forEach(x=>x.classList.toggle('on', x===b));
+    to = today;
+    if (b.dataset.d==='sick'){
+      // první den souvislé řady dnů s nemocí, která končí nejpozději dnes
+      let d = sickDays.filter(k=>k<=today).pop() || sickDays[sickDays.length-1];
+      while (sickDays.includes(dkey(addDays(fromKey(d),-1)))) d = dkey(addDays(fromKey(d),-1));
+      from = d;
+    } else from = dkey(addDays(new Date(), -(+b.dataset.d-1)));
+    $('#pfrom').value = from; $('#pto').value = to; info();
+  });
+  ['#pfrom','#pto'].forEach(s => $(s).addEventListener('change', () => { $('#rchips').querySelectorAll('.chip').forEach(x=>x.classList.remove('on')); info(); }));
+  info();
+  $('#pmake').onclick = async ev => {
+    if (!opt.sum && !opt.sick && !opt.detail){ toast('Vyber aspoň jednu část'); return; }
+    const b = ev.currentTarget; b.disabled = true; b.textContent = 'Vytvářím PDF…';
+    try { await makePdf(from, to, opt); }
+    catch(e){ console.error(e); alert('PDF se nepodařilo vytvořit: '+(e && e.message || e)); }
+    b.disabled = false; b.textContent = 'Vytvořit PDF';
+  };
+}
+
+const loadScript = src => new Promise((ok, ko) => {
+  if (document.querySelector(`script[src="${src}"]`)) return ok();
+  const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => ko(new Error('nelze načíst '+src)); document.head.appendChild(s);
+});
+async function fontB64(url){
+  const buf = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  let s = ''; for (let i=0; i<buf.length; i+=0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i+0x8000));
+  return btoa(s);
+}
+let pdfLibs = null;
+function loadPdfLibs(){
+  if (!pdfLibs) pdfLibs = (async () => {
+    await loadScript('pdf/jspdf.umd.min.js');
+    await loadScript('pdf/jspdf.plugin.autotable.min.js');
+    const [reg, bold] = await Promise.all([fontB64('pdf/roboto-regular.ttf'), fontB64('pdf/roboto-bold.ttf')]);
+    return { reg, bold };
+  })().catch(e => { pdfLibs = null; throw e; });
+  return pdfLibs;
+}
+
+async function makePdf(from, to, opt){
+  const fonts = await loadPdfLibs();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit:'mm', format:'a4' });
+  doc.addFileToVFS('roboto-regular.ttf', fonts.reg); doc.addFont('roboto-regular.ttf', 'Roboto', 'normal');
+  doc.addFileToVFS('roboto-bold.ttf', fonts.bold);   doc.addFont('roboto-bold.ttf', 'Roboto', 'bold');
+  doc.setFont('Roboto', 'normal');
+  const at = window.jspdf_autotable;
+  const table = o => (at && at.autoTable) ? at.autoTable(doc, o) : doc.autoTable(o);
+  const W = 210, M = 15;
+  const dShort = k => { const d = fromKey(k); return `${d.getDate()}. ${d.getMonth()+1}.`; };
+  const dLong = k => { const d = fromKey(k); return `${fShortWd.format(d).replace('.','')} ${d.getDate()}. ${d.getMonth()+1}. ${d.getFullYear()}`; };
+  const accent = [255,122,89], sickC = [214,32,70], grey = [110,110,118];
+  const base = { font:'Roboto', fontSize:9.5, cellPadding:1.8, lineColor:[225,225,230], lineWidth:0.2, textColor:[20,20,20] };
+  const head = { font:'Roboto', fontStyle:'bold', fillColor:[244,244,247], textColor:[20,20,20] };
+
+  const ents = db.entries.filter(e => e.date>=from && e.date<=to).sort((a,b)=>stamp(a)-stamp(b));
+  const days = []; for (let d=fromKey(from); dkey(d)<=to; d=addDays(d,1)) days.push(dkey(d));
+
+  // hlavička
+  doc.setFont('Roboto','bold'); doc.setFontSize(18); doc.text('Záznam pro lékaře', M, 20);
+  doc.setFont('Roboto','normal'); doc.setFontSize(10.5);
+  let y = 27;
+  if (db.name){ doc.text('Dítě: '+db.name, M, y); y += 5.5; }
+  doc.text(`Období: ${dShort(from)} ${fromKey(from).getFullYear()} – ${dShort(to)} ${fromKey(to).getFullYear()} (${days.length} ${days.length===1?'den':days.length<5?'dny':'dní'})`, M, y); y += 5.5;
+  doc.setTextColor(...grey); doc.setFontSize(9);
+  const now = new Date(); doc.text(`Vytvořeno ${now.getDate()}. ${now.getMonth()+1}. ${now.getFullYear()} v ${nowHM()} · záznamy zapsali rodiče v aplikaci Miminko`, M, y);
+  doc.setTextColor(0); y += 4;
+  doc.setDrawColor(...accent); doc.setLineWidth(0.6); doc.line(M, y, W-M, y); y += 8;
+
+  const section = (title, sub) => {
+    if (y > 260){ doc.addPage(); y = 20; }
+    doc.setFont('Roboto','bold'); doc.setFontSize(13); doc.text(title, M, y);
+    doc.setFont('Roboto','normal'); y += 2;
+    if (sub){ doc.setFontSize(9.5); doc.setTextColor(...grey); const lines = doc.splitTextToSize(sub, W-2*M); doc.text(lines, M, y+4); y += 4 + lines.length*4.2; doc.setTextColor(0); }
+    y += 2;
+  };
+  const after = () => { y = doc.lastAutoTable.finalY + 10; };
+  const sleepOf = e => e.end ? fmtDur(sleepMin(e)) : 'stále spí';
+  const feedTxt = e => { const t = FEED_TYPES[e.type]||FEED_TYPES.bottle; return t.label+(e.amount?` ${e.amount} ${t.unit}`:''); };
+
+  if (opt.sick){
+    const sk = ents.filter(e=>e.kind==='sick');
+    const tt = sk.filter(hasTemp), mm = sk.filter(e=>e.med);
+    let sub = 'V tomto období nejsou zapsané žádné teploty ani léky.';
+    if (sk.length){
+      const mx = tt.reduce((a,e)=>!a||+e.temp>+a.temp?e:a, null);
+      const parts = [];
+      if (mx) parts.push(`nejvyšší teplota ${fmtTemp(mx.temp)} °C (${dShort(mx.date)} v ${mx.time})`);
+      parts.push(`teplota měřena ${tt.length}×`);
+      const byMed = {}; mm.forEach(e => byMed[e.med] = (byMed[e.med]||0)+1);
+      if (mm.length) parts.push('léky: '+Object.entries(byMed).map(([k,v])=>`${k} ${v}×`).join(', '));
+      sub = cap(parts.join(' · '));
+    }
+    section('Teplota a léky', sub);
+    if (sk.length){
+      table({ startY:y, margin:{left:M,right:M}, styles:base, headStyles:head,
+        head:[['Datum','Čas','Teplota','Lék','Dávka','Poznámka']],
+        body: sk.map(e => [dShort(e.date), e.time, hasTemp(e)?fmtTemp(e.temp)+' °C':'', e.med||'', e.dose||'', e.note||'']),
+        columnStyles:{0:{cellWidth:18},1:{cellWidth:14},2:{cellWidth:20},3:{cellWidth:34},4:{cellWidth:22}},
+        didParseCell: d => { if (d.section==='body' && d.column.index===2){ const e = sk[d.row.index]; if (hasTemp(e) && +e.temp>=38){ d.cell.styles.textColor = sickC; d.cell.styles.fontStyle='bold'; } } }
+      });
+      after();
+    }
+  }
+
+  if (opt.sum){
+    section('Souhrn po dnech', 'Spánek se počítá ke dni, kdy dítě usnulo. Kojení je uvedeno v minutách.');
+    const rows = days.map(k => {
+      const de = ents.filter(e=>e.date===k);
+      const f = de.filter(e=>e.kind==='feed'), s = de.filter(e=>e.kind==='sleep'), k2 = de.filter(e=>e.kind==='sick');
+      const sum = (arr,type) => arr.filter(e=>e.type===type).reduce((a,e)=>a+(+e.amount||0),0);
+      const ml = sum(f,'bottle'), br = sum(f,'breast'), so = sum(f,'solid');
+      const sl = s.reduce((a,e)=>a+sleepMin(e),0);
+      const tt = k2.filter(hasTemp).map(e=>+e.temp);
+      return { k, hot: tt.length && Math.max(...tt)>=38, row:[dLong(k), f.length?f.length+'×':'–', ml?ml+' ml':'–', br?br+' min':'–', so?so+' g':'–',
+        s.length?`${fmtDurShort(sl)} h (${s.length}×)`:'–', tt.length?fmtTemp(Math.max(...tt))+' °C':'–', k2.filter(e=>e.med).length?k2.filter(e=>e.med).length+'×':'–'] };
+    });
+    table({ startY:y, margin:{left:M,right:M}, styles:{...base, halign:'center'}, headStyles:{...head, halign:'center'},
+      head:[['Den','Jídla','Lahev','Kojení','Příkrm','Spánek','Max. tepl.','Léky']],
+      body: rows.map(r=>r.row),
+      columnStyles:{0:{halign:'left', cellWidth:30}},
+      didParseCell: d => { if (d.section==='body' && d.column.index===6 && rows[d.row.index].hot){ d.cell.styles.textColor = sickC; d.cell.styles.fontStyle='bold'; } }
+    });
+    after();
+  }
+
+  if (opt.detail){
+    section('Všechny záznamy', ents.length ? '' : 'V tomto období nejsou žádné záznamy.');
+    if (ents.length){
+      table({ startY:y, margin:{left:M,right:M}, styles:base, headStyles:head,
+        head:[['Datum','Čas','Záznam','Poznámka']],
+        body: ents.map(e => [dShort(e.date), e.kind==='sleep' ? `${e.start}–${e.end||'…'}` : e.time,
+          e.kind==='feed' ? feedTxt(e) : e.kind==='sleep' ? 'Spánek '+sleepOf(e) : sickTitle(e), e.note||'']),
+        columnStyles:{0:{cellWidth:18},1:{cellWidth:24},2:{cellWidth:60}}
+      });
+      after();
+    }
+  }
+
+  // patička na každé stránce
+  const n = doc.getNumberOfPages();
+  for (let i=1; i<=n; i++){
+    doc.setPage(i); doc.setFont('Roboto','normal'); doc.setFontSize(8.5); doc.setTextColor(...grey);
+    doc.text((db.name?db.name+' · ':'')+`${dShort(from)} – ${dShort(to)} ${fromKey(to).getFullYear()}`, M, 290);
+    doc.text(`Strana ${i} / ${n}`, W-M, 290, { align:'right' });
+  }
+
+  const fname = `miminko-${db.name?db.name.normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'-').toLowerCase()+'-':''}lekar-${from}-${to}.pdf`;
+  const blob = doc.output('blob');
+  const file = new File([blob], fname, { type:'application/pdf' });
+  try { if (navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({ files:[file], title:'Záznam pro lékaře' }); return; } }
+  catch(err){ if (err && err.name==='AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 /* toast */
 let tt; function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(tt); tt=setTimeout(()=>t.classList.remove('on'),1800); }
 
@@ -679,8 +977,12 @@ $('#addSleep').onclick = () => {
 $('#list').addEventListener('click', ev => {
   const r = ev.target.closest('.row'); if (!r) return;
   const e = db.entries.find(x=>x.id===r.dataset.id); if (!e) return;
-  e.kind==='feed' ? feedSheet(e) : sleepSheet(e);
+  e.kind==='feed' ? feedSheet(e) : e.kind==='sick' ? sickSheet(e) : sleepSheet(e);
 });
+$('#addSick').onclick = () => sickSheet();
+$('#pdfBtn').onclick = pdfSheet;
+// po zavření klávesnice vrátit stránku na místo (iOS ji občas nechá posunutou)
+document.addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement || document.activeElement===document.body) window.scrollTo(0,0); }, 50));
 // swipe week strip
 (() => { let x0=null; const d=$('#days');
   d.addEventListener('touchstart',e=>{x0=e.touches[0].clientX},{passive:true});
