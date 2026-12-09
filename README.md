@@ -23,3 +23,22 @@ Otevři adresu v **Safari** → Sdílet → **Přidat na plochu**.
 - `firestore.rules` – bezpečnostní pravidla databáze
 - `sw.js` – offline režim
 - `pdf/` – knihovna jsPDF a písmo Roboto (s češtinou) pro PDF pro lékaře
+
+## Upozornění (push) – jednorázové nastavení serveru
+Připomínky rozesílá funkce `functions/index.js` (běží každou minutu). Potřebuje tarif **Blaze**
+(zadání karty; při takhle malém provozu se vejde do bezplatných limitů).
+
+1. https://console.firebase.google.com → projekt **miminko** → vlevo dole **Upgrade** → **Blaze**.
+   Doporučení: v Google Cloud Billing si nastav rozpočet s upozorněním (např. 1 €).
+2. Otevři https://shell.cloud.google.com (přihlášený stejným Google účtem) a vlož:
+   ```
+   git clone https://github.com/metujeganggang-ux/Miminko && cd Miminko
+   npx -y firebase-tools@latest login --no-localhost
+   npx -y firebase-tools@latest deploy --only functions,firestore --project miminko-d391b
+   ```
+   Při `login` otevři odkaz, přihlas se a vlož kód zpět. Deploy trvá pár minut;
+   na otázky o zapnutí API odpověz **Y**.
+3. Do 1–2 minut po nasazení funkce sama vytvoří klíče. Pak v aplikaci:
+   Nastavení → Budík a upozornění → **Upozornění v tomto telefonu** (aplikace musí být otevřená z ikony na ploše).
+
+Deploy přepíše i pravidla Firestore souborem `firestore.rules` (jsou v něm i připomínky).

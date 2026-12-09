@@ -12,6 +12,24 @@ service cloud.firestore {
           && request.resource.data.kind in ['feed', 'sleep', 'sick']
           && request.resource.size() <= 12;
       }
+      // připomínky – rozesílá je serverová funkce sendReminders
+      match /reminders/{rid} {
+        allow read, delete: if request.auth != null;
+        allow create, update: if request.auth != null
+          && request.resource.data.id == rid
+          && request.resource.data.at is number
+          && request.resource.size() <= 10;
+      }
+      // telefony, které chtějí upozornění (číst je smí jen server)
+      match /devices/{did} {
+        allow create, update: if request.auth != null && request.resource.size() <= 5;
+        allow delete: if request.auth != null;
+      }
     }
+    // veřejný klíč pro push (zapisuje ho server)
+    match /meta/push {
+      allow get: if request.auth != null;
+    }
+    // _server/* (soukromý klíč) – klient nemá přístup vůbec
   }
 }

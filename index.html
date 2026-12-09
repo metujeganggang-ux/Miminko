@@ -120,6 +120,10 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 .medline .t b{font-weight:600}
 .medline .t span{display:block;font-size:13px;color:var(--sub);margin-top:1px}
 .medline.hot{box-shadow:inset 0 0 0 1.5px var(--sick)}
+.medline .x{width:30px;height:30px;border-radius:50%;background:var(--fill);color:var(--sub);font-size:14px;flex:none}
+.steps{font-size:14px;line-height:1.5;padding:12px 16px 12px 34px;color:var(--text)}
+.steps li{margin-bottom:4px}
+.steps b{font-weight:600}
 .amount .v.temp{min-width:170px}
 .field input.wide{text-align:right}
 .medchips{justify-content:flex-start;padding:0 12px 12px}
@@ -214,6 +218,7 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 <main class="wrap">
   <div id="live"></div>
   <div class="stats" id="stats"></div>
+  <div id="rem"></div>
   <div id="med"></div>
   <div class="sec">Záznamy <span id="cnt"></span></div>
   <div id="list"></div>
@@ -355,6 +360,11 @@ async function startSync(){
     if (family!==code || d.metadata.fromCache || !d.exists() || pending.__name) return;
     db.name = d.data().name || ''; onRemote();
   }, err => console.error(err)));
+  unsubs.push(api.onSnapshot(api.collection(fs,'families',code,'reminders'), snap => {
+    if (family!==code || snap.metadata.fromCache) return;
+    rems = snap.docs.map(d => d.data()).filter(r => r && r.at); render();
+  }, err => console.error(err)));
+  if (!pubKey) api.getDoc(api.doc(fs,'meta','push')).then(d => { if (d.exists() && d.data().publicKey){ pubKey = d.data().publicKey; drawRemind(); refreshPush(); } }).catch(err => console.error(err));
 }
 async function uploadAll(code, entries){
   for (let i=0; i<entries.length; i+=400){
@@ -403,6 +413,84 @@ function replaceAll(entries){
   const keep = new Set(entries.map(e=>e.id));
   old.filter(e=>!keep.has(e.id)).forEach(e => markOp(e.id,'del'));
   entries.forEach(e => markOp(e.id,'put'));
+}
+
+/* ---------- připomínky: budík přes Zkratky + push upozornění ----------
+   Push: klient zapíše families/{kód}/reminders/{id} {at,title,body}; serverová
+   funkce (functions/) je v čas pošle na všechny telefony rodiny (devices). */
+const SKEY = 'miminko.remind', DKEY = 'miminko.device';
+let rset = {}; try { rset = JSON.parse(localStorage.getItem(SKEY)) || {}; } catch {}
+rset = { alarm:false, shortcut:'Miminko budík', feed:180, sick:360, ...rset };
+const saveRset = () => localStorage.setItem(SKEY, JSON.stringify(rset));
+let rems = [], pubKey = null;
+const pushReady = () => !!(family && pubKey);
+const remindOn = () => rset.alarm || pushReady();
+const fmtMinH = m => m%60 ? `${Math.floor(m/60)}½ h`.replace(/^0/,'') : `${m/60} h`;
+const REM_OPTS = { feed:[0,120,150,180,210,240], sick:[0,240,360,480] };
+const hm = ms => { const d = new Date(ms); return pad(d.getHours())+':'+pad(d.getMinutes()); };
+
+function remindRow(kind){
+  if (!remindOn()) return `<p class="note" style="margin:-8px 0 18px">⏰ Budík nebo upozornění si můžeš zapnout v Nastavení.</p>`;
+  const v = rset[kind] || 0;
+  return `<div class="group"><div class="field"><label>⏰ Připomenout</label></div>
+    <div class="chips medchips" id="remchips">${REM_OPTS[kind].map(m=>`<button class="chip tap${m===v?' on':''}" data-m="${m}">${m?'za '+fmtMinH(m):'Ne'}</button>`).join('')}</div></div>`;
+}
+function bindRemindRow(kind){
+  const box = $('#remchips'); if (!box) return () => 0;
+  let v = rset[kind] || 0;
+  box.querySelectorAll('.chip').forEach(b => b.onclick = () => { v = +b.dataset.m; box.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on', x===b)); });
+  return () => { rset[kind] = v; saveRset(); return v; };
+}
+function reminderFor(e){
+  if (e.kind==='feed') return { title:'🍼 Čas na jídlo', body:`Poslední jídlo bylo v ${e.time}.` };
+  if (e.med) return { title:`💊 ${e.med} – další dávka`, body:`Poslední dávka byla v ${e.time}${e.dose?' ('+e.dose+')':''}.` };
+  return { title:'🌡️ Změř teplotu', body:`Naposledy ${hasTemp(e)?fmtTemp(e.temp)+' °C ':''}v ${e.time}.` };
+}
+function scheduleReminder(e, mins){
+  if (!mins) return;
+  const at = stamp(e) + mins*60000;
+  if (at < Date.now() + 60000){ toast('Čas připomenutí už uplynul'); return; }
+  const r = { id:uid(), at, entry:e.id, kind:e.kind, ...reminderFor(e) };
+  if (pushReady()){
+    rems = rems.filter(x=>x.entry!==e.id).concat(r);
+    rems.filter(x=>x.entry===e.id && x.id!==r.id).forEach(x=>cancelReminder(x.id, true));
+    fb.api.setDoc(fb.api.doc(fb.fs,'families',family,'reminders',r.id), r).catch(err => { console.error(err); toast('Upozornění se nepodařilo uložit'); });
+  }
+  if (rset.alarm) setTimeout(() => runAlarm(Math.round((at-Date.now())/60000)), 900);
+}
+function runAlarm(min){
+  location.href = 'shortcuts://run-shortcut?name='+encodeURIComponent(rset.shortcut||'Miminko budík')+'&input=text&text='+Math.max(1,min);
+}
+function cancelReminder(id, quiet){
+  rems = rems.filter(x=>x.id!==id);
+  if (fb && family) fb.api.deleteDoc(fb.api.doc(fb.fs,'families',family,'reminders',id)).catch(console.error);
+  if (!quiet){ render(); toast('Připomenutí zrušeno'); }
+}
+const b64u8 = s => { s = s.replace(/-/g,'+').replace(/_/g,'/'); s += '='.repeat((4-s.length%4)%4); return Uint8Array.from(atob(s), c=>c.charCodeAt(0)); };
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushOn = () => !!localStorage.getItem(DKEY) && pushSupported() && Notification.permission==='granted';
+async function savePushSub(sub){
+  let id = localStorage.getItem(DKEY) || uid();
+  await withTimeout(fb.api.setDoc(fb.api.doc(fb.fs,'families',family,'devices',id), { sub: JSON.parse(JSON.stringify(sub)), ua: navigator.userAgent.slice(0,150), at: Date.now() }));
+  localStorage.setItem(DKEY, id);
+}
+async function enablePush(){
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Upozornění nejsou povolená. Povol je v Nastavení iPhonu → Oznámení → Miminko.');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: b64u8(pubKey) });
+  await savePushSub(sub);
+}
+async function disablePush(){
+  const id = localStorage.getItem(DKEY); localStorage.removeItem(DKEY);
+  try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch {}
+  if (id && fb && family) fb.api.deleteDoc(fb.api.doc(fb.fs,'families',family,'devices',id)).catch(console.error);
+}
+async function refreshPush(){   // při startu: obnovit odběr, kdyby ho iPhone zahodil
+  if (!pushOn() || !pubKey) return;
+  try { const reg = await navigator.serviceWorker.ready; let s = await reg.pushManager.getSubscription();
+    if (!s) s = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: b64u8(pubKey) });
+    await savePushSub(s); } catch(e){ console.error(e); }
 }
 
 const FEED_TYPES = {
@@ -496,6 +584,8 @@ function render(dir){
     medHtml += `<div class="medline${mx>=38?' hot':''}"><div class="e">🌡️</div><div class="t">Nejvyšší teplota <b>${fmtTemp(mx)} °C</b><span>${temps.length}× měřeno${sicks.filter(e=>e.med).length?' · '+sicks.filter(e=>e.med).length+'× lék':''}</span></div></div>`;
   }
   $('#med').innerHTML = medHtml;
+  const up = sel===today ? rems.filter(r => r.at > Date.now()).sort((a,b)=>a.at-b.at) : [];
+  $('#rem').innerHTML = up.map(r => `<div class="medline"><div class="e">⏰</div><div class="t"><b>${esc(r.title)}</b> v ${hm(r.at)}<span>za ${fmtDur((r.at-Date.now())/60000)}</span></div><button class="x tap" data-r="${esc(r.id)}" aria-label="Zrušit připomenutí">✕</button></div>`).join('');
 
   $('#cnt').textContent = list.length ? list.length+' '+(list.length===1?'záznam':list.length<5?'záznamy':'záznamů') : '';
   const fx = lastSel!==sel; lastSel = sel;
@@ -564,11 +654,14 @@ function feedSheet(entry){
       <div class="chips" id="chips"></div>
     </div>
     <div class="group"><div class="field"><label>Poznámka</label><input type="text" id="fnote" placeholder="nepovinné" value="${esc(e.note||'')}"></div></div>
+    ${entry?'':remindRow('feed')}
     ${entry?'<button class="danger tap" id="del">Smazat záznam</button>':''}
   `, () => {
     e.date = $('#fdate').value || e.date; e.time = $('#ftime').value || e.time; e.note = $('#fnote').value.trim();
     saveEntry(e); sel = e.date; toast(entry?'Uloženo':'Jídlo přidáno ✓');
+    if (!entry) scheduleReminder(e, getRem());
   });
+  const getRem = bindRemindRow('feed');
   const draw = () => {
     const t = FEED_TYPES[e.type];
     $('#aval').textContent = e.amount; $('#aunit').textContent = t.unit;
@@ -652,6 +745,7 @@ function sickSheet(entry){
       </div>
     </div>
     <div class="group"><div class="field"><label>Poznámka</label><input type="text" id="knote" placeholder="např. zvracení, kašel" value="${esc(e.note||'')}"></div></div>
+    ${entry?'':remindRow('sick')}
     ${entry?'<button class="danger tap" id="del">Smazat záznam</button>':''}
   `, () => {
     const med = $('#kmed').value.trim();
@@ -660,7 +754,9 @@ function sickSheet(entry){
     e.temp = useT ? Math.round(t*10)/10 : null;
     e.med = useM ? med : ''; e.dose = useM ? $('#kdose').value.trim() : '';
     saveEntry(e); sel = e.date; toast(entry?'Uloženo':'Záznam přidán ✓');
+    if (!entry) scheduleReminder(e, getRem());
   });
+  const getRem = bindRemindRow('sick');
   const draw = () => {
     $('#useT').classList.toggle('on', useT); $('#tbox').style.display = useT?'':'none';
     $('#useM').classList.toggle('on', useM); $('#mbox').style.display = useM?'':'none';
@@ -678,6 +774,7 @@ function sickSheet(entry){
 
 function del(id){
   if (!confirm('Opravdu smazat tento záznam?')) return;
+  rems.filter(r=>r.entry===id).forEach(r=>cancelReminder(r.id, true));
   removeEntry(id); closeSheet(); render(); toast('Smazáno');
 }
 
@@ -690,6 +787,10 @@ function settingsSheet(){
     <div id="share"></div>
     <div class="group"><button class="btn tap" id="pdfS">📄 PDF pro lékaře</button></div>
     <div class="group">
+      <button class="btn tap" id="remS">⏰ Budík a upozornění</button>
+      <button class="btn tap" id="widS">📱 Widget na plochu</button>
+    </div>
+    <div class="group">
       <button class="btn tap" id="exp">Zálohovat data (export)</button>
       <button class="btn tap" id="imp">Obnovit ze zálohy (import)</button>
     </div>
@@ -700,6 +801,8 @@ function settingsSheet(){
   drawShare();
   $('#exp').onclick = exportData;
   $('#pdfS').onclick = pdfSheet;
+  $('#remS').onclick = remindSheet;
+  $('#widS').onclick = widgetSheet;
   $('#imp').onclick = () => $('#importFile').click();
   $('#wipe').onclick = () => { if (confirm(family?'Smazat VŠECHNA sdílená data? Zmizí i partnerovi. Tohle nejde vrátit.':'Smazat VŠECHNA data? Tohle nejde vrátit.')){ replaceAll([]); closeSheet(); render(); toast('Vše smazáno'); } };
 }
@@ -769,6 +872,99 @@ $('#importFile').onchange = async ev => {
     replaceAll(data.entries); if (data.name) saveName(data.name); closeSheet(); render(); toast('Záloha obnovena ✓');
   } catch { alert('Tohle není platný soubor se zálohou.'); }
 };
+
+/* ---------- nastavení: budík a upozornění ---------- */
+function remindSheet(){
+  openSheet('Budík a upozornění', `
+    <div class="sec" style="margin-top:0;font-size:17px">⏰ Budík (iPhone časovač)</div>
+    <div class="group">
+      <div class="field"><label>Spouštět budík</label><button class="switch" id="alarmSw" aria-label="Budík"></button></div>
+      <div class="field"><label>Zkratka</label><input type="text" class="wide" id="scName" value="${esc(rset.shortcut)}" autocomplete="off"></div>
+      <button class="btn tap" id="scTest">Vyzkoušet budík (1 min)</button>
+    </div>
+    <p class="note">Po uložení jídla nebo nemoci zvolíš „Připomenout za…“ a spustí se iPhone časovač, který nahlas zazvoní. Jednou si vytvoř zkratku:</p>
+    <div class="group"><ol class="steps">
+      <li>Otevři aplikaci <b>Zkratky</b> → vpravo nahoře <b>+</b>.</li>
+      <li>Přidej akci <b>Spustit časovač</b>.</li>
+      <li>Klepni na číslo v akci a vyber <b>Vstup zkratky</b>, jednotka <b>minuty</b>.</li>
+      <li>Zkratku pojmenuj přesně <b id="scN"></b> a ulož.</li>
+      <li>Tady klepni na <b>Vyzkoušet budík</b>. Při prvním spuštění iPhone může chtít potvrdit.</li>
+    </ol></div>
+    <div class="sec" style="font-size:17px">🔔 Upozornění</div>
+    <div id="pushBox"></div>
+    <div class="sec" style="font-size:17px">Výchozí připomenutí</div>
+    <div class="group">
+      <div class="field"><label>Jídlo za</label><span id="dfFeed"></span></div>
+      <div class="field"><label>Lék / teplota za</label><span id="dfSick"></span></div>
+    </div>
+    <p class="note">Mění se samo podle toho, co naposledy vybereš u záznamu.</p>
+  `, null);
+  const upd = () => {
+    $('#alarmSw').classList.toggle('on', rset.alarm);
+    $('#scN').textContent = rset.shortcut || 'Miminko budík';
+    $('#dfFeed').textContent = rset.feed ? fmtMinH(rset.feed) : 'nepřipomínat';
+    $('#dfSick').textContent = rset.sick ? fmtMinH(rset.sick) : 'nepřipomínat';
+  };
+  $('#alarmSw').onclick = () => { rset.alarm = !rset.alarm; saveRset(); upd(); render(); };
+  $('#scName').addEventListener('input', ev => { rset.shortcut = ev.target.value.trim() || 'Miminko budík'; saveRset(); upd(); });
+  $('#scTest').onclick = () => runAlarm(1);
+  upd(); drawRemind();
+}
+function drawRemind(){
+  const box = $('#pushBox'); if (!box) return;
+  const msg = t => box.innerHTML = `<p class="note" style="margin:0 0 18px">${t}</p>`;
+  if (!family) return msg('Upozornění chodí přes sdílená data. Nejdřív v Nastavení zapni <b>Sdílení s partnerem</b>.');
+  if (!pushSupported()) return msg('Upozornění fungují jen v aplikaci otevřené <b>z ikony na ploše</b> (iOS 16.4 a novější), ne v Safari.');
+  if (!pubKey) return msg('Server pro upozornění zatím není nastavený ve Firebase. Postup je v souboru README v GitHubu.');
+  const on = pushOn();
+  box.innerHTML = `<div class="group">
+      <div class="field"><label>Upozornění v tomto telefonu</label><button class="switch${on?' on':''}" id="pushSw" aria-label="Upozornění"></button></div>
+      <button class="btn tap" id="pushTest"${on?'':' disabled'}>Poslat zkušební upozornění</button>
+    </div>
+    <p class="note">Připomenutí přijde na všechny telefony, kde je zapnuté – tedy i partnerovi, když si ho zapne u sebe. Funguje i se zavřenou aplikací.</p>`;
+  $('#pushSw').onclick = async ev => {
+    const sw = ev.currentTarget; sw.disabled = true;
+    try { if (pushOn()){ await disablePush(); toast('Upozornění vypnuta'); } else { await enablePush(); toast('Upozornění zapnuta ✓'); } }
+    catch(e){ console.error(e); alert(e && e.message && !e.code ? e.message : errText(e)); }
+    drawRemind(); render();
+  };
+  $('#pushTest').onclick = () => {
+    const r = { id:uid(), at:Date.now(), entry:'', kind:'test', title:'🔔 Miminko', body:'Zkušební upozornění funguje.' };
+    fb.api.setDoc(fb.api.doc(fb.fs,'families',family,'reminders',r.id), r).then(() => toast('Do minuty přijde upozornění')).catch(e => alert(errText(e)));
+  };
+}
+
+/* ---------- widget (Zkratky) a odkazy ?akce= ---------- */
+const appUrl = a => location.origin + location.pathname + '?akce=' + a + (family ? '&rodina=' + family : '');
+function widgetSheet(){
+  const acts = [['jidlo','🍼 Jídlo'],['spanek','🌙 Spánek'],['nemoc','🌡️ Nemoc']];
+  openSheet('Widget na plochu', `
+    <p class="note" style="margin:0 0 14px">Widget aplikace Zkratky s tlačítky, která rovnou otevřou formulář v Miminku.</p>
+    <div class="group">${acts.map(([a,l])=>`<button class="btn tap" data-a="${a}">Zkopírovat odkaz: ${l}</button>`).join('')}</div>
+    <div class="group"><ol class="steps">
+      <li>Zkopíruj odkaz (např. Jídlo).</li>
+      <li>V aplikaci <b>Zkratky</b> → <b>+</b> → akce <b>Otevřít URL</b> → vlož odkaz.</li>
+      <li>Pojmenuj zkratku (např. „Jídlo“) a vyber jí barvu a ikonu. Stejně udělej další.</li>
+      <li>Na ploše podrž prst → <b>Upravit</b> → <b>Přidat widget</b> → <b>Zkratky</b> → velikost se 2–4 tlačítky.</li>
+      <li>Podrž widget → <b>Upravit widget</b> a vyber svoje zkratky.</li>
+    </ol></div>
+    <p class="note">Odkaz se otevře v Safari, ne v ikoně na ploše (to iPhone neumí). ${family?'Odkaz obsahuje kód rodiny, takže Safari uvidí stejná data – nikomu ho neposílej.':'Bez zapnutého sdílení bude mít Safari vlastní, oddělená data. Doporučuji nejdřív zapnout sdílení.'}</p>
+  `, null);
+  sbody.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    const u = appUrl(b.dataset.a);
+    try { await navigator.clipboard.writeText(u); toast('Odkaz zkopírován'); } catch { prompt('Zkopíruj odkaz:', u); }
+  });
+}
+function handleLink(){
+  const q = new URLSearchParams(location.search);
+  const a = q.get('akce'), r = normCode(q.get('rodina'));
+  if (!a && !r) return;
+  history.replaceState(null, '', location.pathname);
+  if (r.length===12 && r!==family) setFamily(r);
+  if (a==='jidlo') feedSheet();
+  else if (a==='spanek'){ const og = ongoing(); sleepSheet(og || undefined); }
+  else if (a==='nemoc') sickSheet();
+}
 
 /* ---------- PDF pro lékaře ---------- */
 function pdfSheet(){
@@ -982,6 +1178,7 @@ $('#list').addEventListener('click', ev => {
   e.kind==='feed' ? feedSheet(e) : e.kind==='sick' ? sickSheet(e) : sleepSheet(e);
 });
 $('#addSick').onclick = () => sickSheet();
+$('#rem').addEventListener('click', ev => { const b = ev.target.closest('[data-r]'); if (b && confirm('Zrušit toto připomenutí?')) cancelReminder(b.dataset.r); });
 $('#pdfBtn').onclick = pdfSheet;
 // po zavření klávesnice vrátit stránku na místo (iOS ji občas nechá posunutou)
 document.addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement || document.activeElement===document.body) window.scrollTo(0,0); }, 50));
@@ -999,6 +1196,7 @@ window.addEventListener('online', () => { if (family) startSync(); });
 
 render();
 startSync();
+handleLink();
 if ('serviceWorker' in navigator){
   // když se nainstaluje nová verze, jednou stránku načti znovu (ne uprostřed úprav)
   const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
