@@ -999,7 +999,18 @@ window.addEventListener('online', () => { if (family) startSync(); });
 
 render();
 startSync();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if ('serviceWorker' in navigator){
+  // když se nainstaluje nová verze, jednou stránku načti znovu (ne uprostřed úprav)
+  const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadSW || reloaded) return; reloaded = true;
+    const go = () => location.reload();
+    if (!sheet.classList.contains('on')) go(); else document.addEventListener('visibilitychange', () => { if (!document.hidden) go(); }, { once:true });
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache:'none' }).then(r => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(()=>{}); });
+  }).catch(()=>{});
+}
 })();
 </script>
 </body>
