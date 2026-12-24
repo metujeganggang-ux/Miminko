@@ -1,6 +1,6 @@
 # Miminko – jídlo a spánek
 
-iPhone aplikace (PWA) pro záznam krmení, spánku a nemoci (teplota, podané léky) miminka. Umí PDF export pro lékaře. Bez přihlašování, funguje i offline.
+iPhone aplikace (PWA) pro záznam krmení, spánku a nemoci (teplota, podané léky) miminka. Hlídá pravidelné dávky antibiotik. Umí PDF export pro lékaře. Bez přihlašování, funguje i offline.
 Volitelně sdílení dat mezi více telefony přes „kód rodiny“ (Firebase Firestore).
 
 Adresa: https://metujeganggang-ux.github.io/Miminko/
@@ -42,3 +42,8 @@ Připomínky rozesílá funkce `functions/index.js` (běží každou minutu). Po
    Nastavení → Budík a upozornění → **Upozornění v tomto telefonu** (aplikace musí být otevřená z ikony na ploše).
 
 Deploy přepíše i pravidla Firestore souborem `firestore.rules` (jsou v něm i připomínky).
+
+## Antibiotika
+Nemoc (teploměr nahoře) → **Nastavit antibiotika**. Rozpis dávek je v dokumentu rodiny (`families/{kód}`, pole `courses`),
+podaná dávka je běžný záznam nemoci (`abx`, `abxN`). Aplikace předem uloží připomínku pro každou budoucí dávku do `reminders`
+a po zápisu dávky ji zruší. Pravidla ani serverová funkce se kvůli tomu nemění.

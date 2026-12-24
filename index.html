@@ -121,6 +121,27 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 .medline .t span{display:block;font-size:13px;color:var(--sub);margin-top:1px}
 .medline.hot{box-shadow:inset 0 0 0 1.5px var(--sick)}
 .medline .x{width:30px;height:30px;border-radius:50%;background:var(--fill);color:var(--sub);font-size:14px;flex:none}
+.abx{margin-top:12px;background:var(--card);border-radius:16px;padding:13px 14px;animation:pop .45s var(--ease)}
+.abx.due{box-shadow:inset 0 0 0 1.5px var(--sick)}
+.abx .top{display:flex;align-items:center;gap:10px;width:100%;text-align:left}
+.abx .e{font-size:22px}
+.abx .t{flex:1;min-width:0;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+.abx .t span{display:block;font-size:13px;font-weight:400;color:var(--sub);margin-top:1px}
+.abx .t span.hot{color:var(--sick);font-weight:600}
+.abx .chev{color:var(--sub);font-size:18px}
+.abx .prog{height:5px;border-radius:3px;background:var(--fill);margin-top:11px;overflow:hidden}
+.abx .prog i{display:block;height:100%;border-radius:3px;background:var(--sick);transition:width .4s var(--ease)}
+.abx .foot{font-size:13px;color:var(--sub);margin-top:7px}
+.abx .give{width:100%;height:46px;border-radius:12px;background:var(--fill);color:var(--sick);font-size:16px;font-weight:600;margin-top:11px}
+.abx.due .give{background:var(--sick);color:#fff}
+.abx .warn{display:block;width:100%;text-align:left;font-size:13px;font-weight:600;color:var(--accent);margin-top:9px}
+.dday{padding:11px 16px;position:relative}
+.dday+.dday::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--sep)}
+.dday b{font-size:13px;font-weight:600;color:var(--sub);display:block;margin-bottom:7px}
+.dday .ds{display:flex;flex-wrap:wrap;gap:8px}
+.dchip{padding:7px 11px;border-radius:10px;background:var(--fill);font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+.dchip.ok{background:rgba(52,199,89,.2)} .dchip.miss{background:var(--sickbg);color:var(--sick)}
+.dchip.wait{color:var(--sub)}
 .steps{font-size:14px;line-height:1.5;padding:12px 16px 12px 34px;color:var(--text)}
 .steps li{margin-bottom:4px}
 .steps b{font-weight:600}
@@ -218,6 +239,7 @@ h1{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 <main class="wrap">
   <div id="live"></div>
   <div class="stats" id="stats"></div>
+  <div id="abx"></div>
   <div id="rem"></div>
   <div id="med"></div>
   <div class="sec">Záznamy <span id="cnt"></span></div>
@@ -264,6 +286,7 @@ const fmtDurShort = min => { min = Math.max(0, Math.round(min)); return `${Math.
 let db;
 try { db = JSON.parse(localStorage.getItem(KEY)) || null; } catch { db = null; }
 if (!db || !Array.isArray(db.entries)) db = { name:'', entries:[] };
+if (!db.courses || typeof db.courses!=='object') db.courses = {};   // antibiotika: { id: kúra }
 const persist = () => localStorage.setItem(KEY, JSON.stringify(db));
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
 
@@ -271,13 +294,15 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
    Zdrojem pravdy v telefonu je localStorage (db). Firestore běží bez vlastní
    offline mezipaměti (na iPhonu je nespolehlivá). Neodeslané změny si držíme
    v "pending" a po spojení je odešleme znovu. */
-const FKEY = 'miminko.family', PKEY = 'miminko.pending';
+const FKEY = 'miminko.family', PKEY = 'miminko.pending', CKEY = 'miminko.pendingC';
 let family = localStorage.getItem(FKEY) || null;
 let pending = {}; try { pending = JSON.parse(localStorage.getItem(PKEY)) || {}; } catch {}
+let pendC = {}; try { pendC = JSON.parse(localStorage.getItem(CKEY)) || {}; } catch {}   // neodeslaná antibiotika
+let got = {};   // co už od startu spojení dorazilo ze serveru
 let fb = null, fbLoading = null, unsubs = [], lastErr = '';
 let syncState = family ? 'connecting' : 'local';
 let opSeq = Date.now();
-const savePending = () => localStorage.setItem(PKEY, JSON.stringify(pending));
+const savePending = () => { localStorage.setItem(PKEY, JSON.stringify(pending)); localStorage.setItem(CKEY, JSON.stringify(pendC)); };
 const CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const normCode = s => String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
 function genCode(){ const a=new Uint32Array(12); crypto.getRandomValues(a); return [...a].map(x=>CODE_ABC[x%CODE_ABC.length]).join(''); }
@@ -329,7 +354,18 @@ function pushOp(id){
   run.then(() => { if (pending[id] && pending[id].n===p.n){ delete pending[id]; savePending(); } }).catch(fail);
 }
 function markOp(id, op){ if (!family) return; pending[id] = { op, n: ++opSeq }; savePending(); pushOp(id); }
-function flushPending(){ Object.keys(pending).forEach(pushOp); if (pending.__name){ saveName(db.name); } }
+/* antibiotika jsou uložená v dokumentu rodiny (pole courses), takže stačí stávající pravidla databáze */
+function pushCourse(id){
+  const n = pendC[id], c = db.courses[id]; if (!n || !c || !fb || !family) return;
+  fb.api.setDoc(famRef(family), { courses: { [id]: clean(c) } }, { merge:true })
+    .then(() => { if (pendC[id]===n){ delete pendC[id]; savePending(); } }).catch(fail);
+}
+function saveCourse(c){
+  db.courses[c.id] = c; persist();
+  if (family){ pendC[c.id] = ++opSeq; savePending(); pushCourse(c.id); }
+  queueAbx();
+}
+function flushPending(){ Object.keys(pendC).forEach(pushCourse); Object.keys(pending).forEach(pushOp); if (pending.__name){ saveName(db.name); } }
 
 let lastSig = '';
 function onRemote(){
@@ -338,7 +374,7 @@ function onRemote(){
   if (sig!==lastSig){ lastSig = sig; render(); }
 }
 async function startSync(){
-  unsubs.splice(0).forEach(u=>u());
+  unsubs.splice(0).forEach(u=>u()); got = {};
   if (!family){ setSync('local'); return; }
   setSync('connecting');
   try { await fbInit(); } catch(e){ if (e.message==='nocfg'){ setSync('nocfg'); return; } fail(e); setTimeout(startSync, 15000); return; }
@@ -354,17 +390,20 @@ async function startSync(){
       else { const mine = db.entries.find(x=>x.id===id); if (mine) server.set(id, mine); }
     }
     db.entries = [...server.values()].filter(validEntry);
-    setSync('online'); onRemote();
+    got.entries = true; setSync('online'); onRemote(); queueAbx();
   }, fail));
   unsubs.push(api.onSnapshot(famRef(code), d => {
-    if (family!==code || d.metadata.fromCache || !d.exists() || pending.__name) return;
-    db.name = d.data().name || ''; onRemote();
+    if (family!==code || d.metadata.fromCache || !d.exists()) return;
+    if (!pending.__name) db.name = d.data().name || '';
+    const cs = { ...(d.data().courses || {}) };
+    for (const id of Object.keys(pendC)) if (db.courses[id]) cs[id] = db.courses[id];   // naše neodeslané změny mají přednost
+    db.courses = cs; got.courses = true; onRemote(); queueAbx();
   }, err => console.error(err)));
   unsubs.push(api.onSnapshot(api.collection(fs,'families',code,'reminders'), snap => {
     if (family!==code || snap.metadata.fromCache) return;
-    rems = snap.docs.map(d => d.data()).filter(r => r && r.at); render();
+    rems = snap.docs.map(d => d.data()).filter(r => r && r.at); got.rems = true; render(); queueAbx();
   }, err => console.error(err)));
-  if (!pubKey) api.getDoc(api.doc(fs,'meta','push')).then(d => { if (d.exists() && d.data().publicKey){ pubKey = d.data().publicKey; drawRemind(); refreshPush(); } }).catch(err => console.error(err));
+  if (!pubKey) api.getDoc(api.doc(fs,'meta','push')).then(d => { if (d.exists() && d.data().publicKey){ pubKey = d.data().publicKey; drawRemind(); refreshPush(); render(); queueAbx(); } }).catch(err => console.error(err));
 }
 async function uploadAll(code, entries){
   for (let i=0; i<entries.length; i+=400){
@@ -373,11 +412,11 @@ async function uploadAll(code, entries){
     await withTimeout(b.commit(), 30000);
   }
 }
-function setFamily(code){ family = code; localStorage.setItem(FKEY, code); pending = {}; savePending(); startSync(); }
+function setFamily(code){ family = code; localStorage.setItem(FKEY, code); pending = {}; pendC = {}; savePending(); startSync(); }
 async function createFamily(){
   await fbInit();
   const code = genCode();
-  await withTimeout(fb.api.setDoc(famRef(code), { name: db.name||'', created: fb.api.serverTimestamp() }));
+  await withTimeout(fb.api.setDoc(famRef(code), { name: db.name||'', courses: clean(db.courses), created: fb.api.serverTimestamp() }));
   await uploadAll(code, db.entries);
   setFamily(code);
 }
@@ -386,20 +425,23 @@ async function joinFamily(code){
   const snap = await withTimeout(fb.api.getDoc(famRef(code)));
   if (!snap.exists()) throw new Error('notfound');
   if (db.entries.length && confirm(`V tomto telefonu je ${db.entries.length} vlastních záznamů. Přidat je do sdílených dat?\n\n(Zrušit = nepřidávat, v telefonu se zobrazí jen sdílená data.)`))
+  {
     await uploadAll(code, db.entries);
+    if (Object.keys(db.courses).length) await withTimeout(fb.api.setDoc(famRef(code), { courses: clean(db.courses) }, { merge:true }));
+  }
   const d = snap.data(); if (d && d.name) db.name = d.name;
   setFamily(code);
 }
-function leaveFamily(){ unsubs.splice(0).forEach(u=>u()); family=null; localStorage.removeItem(FKEY); pending={}; savePending(); setSync('local'); render(); }
+function leaveFamily(){ unsubs.splice(0).forEach(u=>u()); family=null; localStorage.removeItem(FKEY); pending={}; pendC={}; rems=[]; savePending(); setSync('local'); render(); }
 
 /* všechny změny dat jdou přes tyto funkce */
 function saveEntry(e){
   const i=db.entries.findIndex(x=>x.id===e.id); if(i>=0) db.entries[i]=e; else db.entries.push(e);
-  persist(); markOp(e.id, 'put');
+  persist(); markOp(e.id, 'put'); queueAbx();
 }
 function removeEntry(id){
   db.entries = db.entries.filter(x=>x.id!==id);
-  persist(); markOp(id, 'del');
+  persist(); markOp(id, 'del'); queueAbx();
 }
 function saveName(name){
   db.name = name; persist(); if (!family) return;
@@ -408,7 +450,10 @@ function saveName(name){
   const n = pending.__name.n;
   fb.api.setDoc(famRef(family), { name }, { merge:true }).then(() => { if (pending.__name && pending.__name.n===n){ delete pending.__name; savePending(); } }).catch(fail);
 }
-function replaceAll(entries){
+function replaceAll(entries, courses={}){
+  // smazané kúry se přepíšou prázdným záznamem (aby zmizely i v druhém telefonu)
+  Object.keys(db.courses).filter(id=>!courses[id]).forEach(id => saveCourse({ id, del:true, med:'', dose:'', start:'', times:[], days:0, doses:[], ended:1 }));
+  Object.values(courses).forEach(c => { if (c && c.id) saveCourse(c); });
   const old = db.entries; db.entries = entries; persist();
   const keep = new Set(entries.map(e=>e.id));
   old.filter(e=>!keep.has(e.id)).forEach(e => markOp(e.id,'del'));
@@ -514,10 +559,11 @@ const fmtTemp = t => (+t).toFixed(1).replace('.',',');
 const hasTemp = e => e.temp!=null && e.temp!=='';
 const sickTitle = e => [hasTemp(e) ? fmtTemp(e.temp)+' °C' : '', e.med ? e.med+(e.dose?' '+e.dose:'') : ''].filter(Boolean).join(' · ') || 'Nemoc';
 // poslední podaný lék (ne v budoucnu)
-const lastMed = () => db.entries.filter(e => e.kind==='sick' && e.med && stamp(e)<=Date.now()).sort((a,b)=>stamp(b)-stamp(a))[0];
+const lastMed = () => db.entries.filter(e => e.kind==='sick' && e.med && stamp(e)<=Date.now() && !(e.abx && db.courses[e.abx] && courseOn(db.courses[e.abx]))).sort((a,b)=>stamp(b)-stamp(a))[0];
 
 /* ---------- state ---------- */
 let sel = dkey(new Date());
+let shownToday = sel;
 let weekAnchor = null;
 let lastSel = null;
 
@@ -528,7 +574,10 @@ const fShortWd = new Intl.DateTimeFormat('cs-CZ',{weekday:'short'});
 const cap = s => s.charAt(0).toUpperCase()+s.slice(1);
 
 function render(dir){
-  const today = dkey(new Date()), d = fromKey(sel);
+  const today = dkey(new Date());
+  if (sel===shownToday && today!==shownToday) sel = today;   // aplikace zůstala otevřená přes půlnoc
+  shownToday = today;
+  const d = fromKey(sel);
   const diff = Math.round((fromKey(today) - d)/864e5);
   $('#title').textContent = diff===0 ? 'Dnes' : diff===1 ? 'Včera' : diff===-1 ? 'Zítra' : cap(fWeekday.format(d));
   $('#eyebrow').textContent = (db.name ? db.name+' · ' : '') + fLong.format(d);
@@ -571,6 +620,8 @@ function render(dir){
     $('#wake').onclick = () => { og.end = nowHM(); saveEntry(og); toast('Probuzení uloženo · '+fmtDur(sleepMin(og))); render(); };
   } else live.innerHTML = '';
 
+  renderAbx(sel===today);
+
   // nemoc: poslední lék (dnes) + nejvyšší teplota vybraného dne
   const sicks = list.filter(e=>e.kind==='sick');
   const temps = sicks.filter(hasTemp).map(e=>+e.temp);
@@ -584,7 +635,7 @@ function render(dir){
     medHtml += `<div class="medline${mx>=38?' hot':''}"><div class="e">🌡️</div><div class="t">Nejvyšší teplota <b>${fmtTemp(mx)} °C</b><span>${temps.length}× měřeno${sicks.filter(e=>e.med).length?' · '+sicks.filter(e=>e.med).length+'× lék':''}</span></div></div>`;
   }
   $('#med').innerHTML = medHtml;
-  const up = sel===today ? rems.filter(r => r.at > Date.now()).sort((a,b)=>a.at-b.at) : [];
+  const up = sel===today ? rems.filter(r => r.kind!=='abx' && r.at > Date.now()).sort((a,b)=>a.at-b.at) : [];
   $('#rem').innerHTML = up.map(r => `<div class="medline"><div class="e">⏰</div><div class="t"><b>${esc(r.title)}</b> v ${hm(r.at)}<span>za ${fmtDur((r.at-Date.now())/60000)}</span></div><button class="x tap" data-r="${esc(r.id)}" aria-label="Zrušit připomenutí">✕</button></div>`).join('');
 
   $('#cnt').textContent = list.length ? list.length+' '+(list.length===1?'záznam':list.length<5?'záznamy':'záznamů') : '';
@@ -599,7 +650,7 @@ function render(dir){
     if (e.kind==='sick'){
       const hot = hasTemp(e) && +e.temp>=38;
       return `<button class="row" style="animation-delay:${i*30}ms" data-id="${e.id}"><div class="ic sick">${e.med?'💊':'🌡️'}</div>
-        <div class="m"><div class="ti">${esc(sickTitle(e))}</div>${e.note?`<div class="su">${esc(e.note)}</div>`:''}</div>
+        <div class="m"><div class="ti">${esc(sickTitle(e))}</div>${e.abx||e.note?`<div class="su">${[e.abx?`Antibiotika, ${e.abxN+1}. dávka`:'', esc(e.note||'')].filter(Boolean).join(' · ')}</div>`:''}</div>
         <div class="tm${hot?' hot':''}">${e.time}</div><div class="chev">›</div></button>`;
     }
     return `<button class="row" style="animation-delay:${i*30}ms" data-id="${e.id}"><div class="ic sleep">${e.end?'😴':'🌙'}</div>
@@ -726,8 +777,9 @@ function sickSheet(entry){
   let useM = entry ? !!e.med : false;
   let t = hasTemp(e) ? +e.temp : (lastT ? +lastT.temp : 37.5);
   // naposledy použité léky (jméno + dávka) jako rychlá volba
-  const meds = []; prev.forEach(x => { if (x.med && !meds.some(m=>m.med===x.med)) meds.push({med:x.med, dose:x.dose||''}); });
+  const meds = []; prev.forEach(x => { if (x.med && !x.abx && !meds.some(m=>m.med===x.med)) meds.push({med:x.med, dose:x.dose||''}); });
   openSheet(entry?'Upravit záznam':'Nemoc', `
+    ${entry?'':'<div class="group"><button class="btn tap" id="abxNew">💊 Nastavit antibiotika</button></div>'}
     <div class="group">
       <div class="field"><label>Den</label><input type="date" id="kdate" value="${e.date}"></div>
       <div class="field"><label>Čas</label><input type="time" id="ktime" value="${e.time}"></div>
@@ -757,6 +809,7 @@ function sickSheet(entry){
     if (!entry) scheduleReminder(e, getRem());
   });
   const getRem = bindRemindRow('sick');
+  if (!entry) $('#abxNew').onclick = () => abxForm();
   const draw = () => {
     $('#useT').classList.toggle('on', useT); $('#tbox').style.display = useT?'':'none';
     $('#useM').classList.toggle('on', useM); $('#mbox').style.display = useM?'':'none';
@@ -770,6 +823,201 @@ function sickSheet(entry){
   if ($('#medchips')) $('#medchips').querySelectorAll('.chip').forEach(b => b.onclick = () => { const m=meds[+b.dataset.i]; $('#kmed').value=m.med; $('#kdose').value=m.dose; });
   draw();
   if (entry) $('#del').onclick = () => del(e.id);
+}
+
+/* ---------- antibiotika: pravidelné dávky ----------
+   Kúra: { id, med, dose, start:'RRRR-MM-DD', times:['08:00',…], days, doses:[ms,…], created, ended }
+   Podaná dávka je obyčejný záznam nemoci (kind 'sick') s odkazem abx = id kúry, abxN = pořadí dávky.
+   Připomínky: pro každou budoucí nezapsanou dávku jeden dokument v reminders (id = kúra-pořadí),
+   server je jen v čas rozešle. syncAbx() je srovnává po každé změně, takže na pořadí telefonů nezáleží. */
+const HOUR = 3600000;
+const courseOn = c => !c.del && !c.ended && c.doses && c.doses.length>0 && Date.now() < c.doses[c.doses.length-1] + 12*HOUR;
+const givenDose = (c,j) => db.entries.find(e => e.abx===c.id && e.abxN===j && e.med);
+const abxName = c => c.med+(c.dose?' '+c.dose:'');
+const dayWord = n => n===1?'den':n<5?'dny':'dní';
+const doseWord = n => n===1?'dávka':n<5?'dávky':'dávek';
+const whenTxt = ms => { const k = dkey(new Date(ms)), t = dkey(new Date());
+  return (k===t ? '' : k===dkey(addDays(new Date(),1)) ? 'zítra ' : k===dkey(addDays(new Date(),-1)) ? 'včera ' : fShortWd.format(new Date(ms))+' '+new Date(ms).getDate()+'. '+(new Date(ms).getMonth()+1)+'. ')+'v '+hm(ms); };
+
+// časy jdou po sobě od první dávky; menší čas než předchozí = už další den
+function buildDoses(start, times, days){
+  const off = []; let prev = -1;
+  for (const t of times){ let m = toMin(t); while (m<=prev) m += 1440; off.push(m); prev = m; }
+  if (off[off.length-1]-off[0] >= 1440) return null;
+  const out = [];
+  for (let d=0; d<days; d++) for (const o of off){
+    const x = addDays(fromKey(start), d+Math.floor(o/1440)); x.setHours(Math.floor(o%1440/60), o%60, 0, 0); out.push(x.getTime());
+  }
+  return out;
+}
+// která dávka je na řadě: due = už je čas (nebo zbývá do hodiny), late = uběhla víc než půlka intervalu
+function abxNow(c){
+  const now = Date.now(); let cur = -1;
+  c.doses.forEach((at,j) => { if (at-HOUR <= now) cur = j; });
+  const next = c.doses.findIndex((at,j) => j>cur && !givenDose(c,j));
+  if (cur>=0 && !givenDose(c,cur)) return { j:cur, at:c.doses[cur], due:true, late: now-c.doses[cur] > 12*HOUR/c.times.length, next };
+  return next>=0 ? { j:next, at:c.doses[next], due:false, next } : null;
+}
+const notifyReady = () => rset.alarm || (pushReady() && pushOn());
+
+function renderAbx(show){
+  const cs = show ? Object.values(db.courses).filter(courseOn).sort((a,b)=>a.created-b.created) : [];
+  $('#abx').innerHTML = cs.map(c => {
+    const s = abxNow(c), total = c.doses.length, done = c.doses.filter((_,j)=>givenDose(c,j)).length;
+    let line = '<span>Všechny dávky jsou zapsané ✓</span>', btn = '';
+    if (s){
+      const left = (s.at-Date.now())/60000;
+      if (s.late) line = `<span class="hot">Dávka ${whenTxt(s.at)} není zapsaná</span>${s.next>=0?`<span>Další ${whenTxt(c.doses[s.next])}</span>`:''}`;
+      else if (s.due) line = `<span class="hot">${left>=1 ? `Dávka ${whenTxt(s.at)} · za ${fmtDur(left)}` : `Čas na dávku · ${whenTxt(s.at)}${left<=-1?` (před ${fmtDur(-left)})`:''}`}</span>`;
+      else line = `<span>Další dávka ${whenTxt(s.at)} · za ${fmtDur(left)}</span>`;
+      btn = `<button class="give tap" data-give="${esc(c.id)}">${s.late?'Doplnit záznam':s.due?'✓ Podáno':'Zapsat dávku dřív'}</button>`;
+    }
+    const last = db.entries.filter(e=>e.abx===c.id && e.med && stamp(e)<=Date.now()).sort((a,b)=>stamp(b)-stamp(a))[0];
+    return `<div class="abx${s&&s.due?' due':''}">
+      <button class="top tap" data-open="${esc(c.id)}"><div class="e">💊</div><div class="t">${esc(abxName(c))}${line}</div><div class="chev">›</div></button>
+      <div class="prog"><i style="width:${Math.round(done/total*100)}%"></i></div>
+      <div class="foot">Podáno ${done} z ${total}${last?` · naposledy ${whenTxt(stamp(last))}`:''}</div>
+      ${btn}
+      ${s && !notifyReady()?'<button class="warn tap" data-warn="1">🔕 Upozornění v tomto telefonu nejsou zapnutá ›</button>':''}
+    </div>`;
+  }).join('');
+}
+
+function logDose(c, j, when){
+  if (givenDose(c,j)){ toast('Dávka už je zapsaná'); return; }
+  const d = new Date(when);
+  // stejné id z obou telefonů = dávka se nikdy nezapíše dvakrát
+  saveEntry({ id:c.id+'-'+j, kind:'sick', date:dkey(d), time:hm(when), temp:null, med:c.med, dose:c.dose, note:'', abx:c.id, abxN:j });
+  toast('Dávka zapsaná ✓'); render();
+  const nx = c.doses.find((at,i) => at>Date.now() && !givenDose(c,i));
+  if (rset.alarm && nx) abxAlarm(nx);
+}
+function abxAlarm(at){ const m = Math.round((at-Date.now())/60000); if (m>0 && m<1440) setTimeout(() => runAlarm(Math.round((at-Date.now())/60000)), 900); }
+
+$('#abx').addEventListener('click', ev => {
+  if (ev.target.closest('[data-warn]')) return remindSheet();
+  const g = ev.target.closest('[data-give]'), o = ev.target.closest('[data-open]');
+  const c = db.courses[g ? g.dataset.give : o ? o.dataset.open : '']; if (!c) return;
+  if (!g) return abxSheet(c);
+  const s = abxNow(c); if (!s) return;
+  if (s.late) return abxSheet(c);
+  if (!s.due && !confirm(`Další dávka má být až ${whenTxt(s.at)}. Opravdu už byla podána?`)) return;
+  logDose(c, s.j, Date.now());
+});
+
+/* rozpis dávek */
+function abxSheet(c){
+  const draw = () => {
+    const by = new Map(); c.doses.forEach((at,j) => { const k = dkey(new Date(at)); if (!by.has(k)) by.set(k,[]); by.get(k).push(j); });
+    let missed = 0;
+    const rows = [...by].map(([k,js]) => `<div class="dday"><b>${cap(fShortWd.format(fromKey(k)))} ${fromKey(k).getDate()}. ${fromKey(k).getMonth()+1}.</b><div class="ds">${js.map(j => {
+      const g = givenDose(c,j), at = c.doses[j], past = at<=Date.now();
+      if (!g && past) missed++;
+      return `<button class="dchip tap ${g?'ok':past?'miss':'wait'}" data-j="${j}">${g?`✓ ${g.time}`:past?`${hm(at)} ?`:hm(at)}</button>`;
+    }).join('')}</div></div>`).join('');
+    openSheet('Antibiotika', `
+      <div class="sec" style="margin-top:0;font-size:20px">${esc(abxName(c))}</div>
+      <p class="note" style="margin:0 0 14px;padding:0 4px">${c.times.length}× denně · ${c.days} ${dayWord(c.days)} · celkem ${c.doses.length} ${doseWord(c.doses.length)}</p>
+      <div class="group">${rows}</div>
+      <p class="note">✓ je podáno, ? nemá záznam. Klepnutím na čas dávku doplníš nebo upravíš.</p>
+      ${missed?'<p class="note" style="margin-top:-8px"><b>Vynechaná dávka?</b> Nepodávejte dvojnásobnou. Jak pokračovat, poradí příbalový leták, lékař nebo lékárník.</p>':''}
+      <div class="group"><button class="btn tap" id="abxE">Upravit časy, dávku nebo počet dní</button><button class="btn red tap" id="abxX">Ukončit antibiotika</button></div>
+    `, null);
+    sbody.querySelectorAll('[data-j]').forEach(b => b.onclick = () => {
+      const j = +b.dataset.j, g = givenDose(c,j), at = c.doses[j];
+      if (g) return sickSheet(g);
+      if (at-HOUR > Date.now()){ toast('Na tuhle dávku je ještě brzy'); return; }
+      if (confirm(`Zapsat dávku ${whenTxt(at)} jako podanou?`)){ const y = sbody.scrollTop; logDose(c, j, Math.min(at, Date.now())); draw(); sbody.scrollTop = y; }
+    });
+    $('#abxE').onclick = () => abxForm(c);
+    $('#abxX').onclick = () => { if (confirm('Ukončit antibiotika? Přestanou chodit připomínky. Zapsané dávky zůstanou.')){ saveCourse({ ...c, ended:Date.now() }); closeSheet(); render(); toast('Antibiotika ukončena'); } };
+  };
+  draw();
+}
+
+/* nová kúra / úprava */
+function abxForm(c){
+  let n = c ? c.times.length : 0, times = c ? [...c.times] : [], touched = !!c;
+  const st = new Date(Math.ceil(Date.now()/300000)*300000);
+  openSheet(c?'Upravit antibiotika':'Nová antibiotika', `
+    <div class="group">
+      <div class="field"><label>Lék</label><input type="text" class="wide" id="amed" placeholder="název antibiotik" value="${esc(c?c.med:'')}" autocomplete="off"></div>
+      <div class="field"><label>Dávka</label><input type="text" class="wide" id="adose" placeholder="např. 2,5 ml" value="${esc(c?c.dose:'')}" autocomplete="off"></div>
+    </div>
+    ${c?'':`<div class="group">
+      <div class="field"><label>Začátek</label><input type="date" id="adate" value="${dkey(st)}"></div>
+      <div class="field"><label>První dávka</label><input type="time" id="afirst" value="${hm(st.getTime())}"></div>
+    </div>
+    <div class="group"><div class="field"><label>Kolikrát denně</label></div>
+      <div class="chips medchips" id="an">${[1,2,3,4].map(x=>`<button class="chip tap" data-n="${x}">${x}×${x>1?` (po ${24/x} h)`:''}</button>`).join('')}</div></div>`}
+    <div class="group" id="atimes"></div>
+    <div class="group">
+      <div class="field"><label>Počet dní</label><input type="text" class="wide" inputmode="numeric" id="adays" placeholder="podle lékaře" value="${c?c.days:''}" autocomplete="off"></div>
+      <div class="chips medchips" id="adc">${[5,7,10,14].map(x=>`<button class="chip tap" data-d="${x}">${x} dní</button>`).join('')}</div>
+    </div>
+    <p class="note" id="asum"></p>
+    ${notifyReady()?'':'<p class="note" style="margin-top:-8px">🔕 Upozornění v tomto telefonu nejsou zapnutá. Ulož antibiotika a pak klepni na upozornění na jejich kartě.</p>'}
+  `, () => {
+    const med = $('#amed').value.trim(), dose = $('#adose').value.trim(), days = getDays();
+    if (!med){ toast('Napiš název léku'); return false; }
+    if (!n){ toast('Vyber, kolikrát denně'); return false; }
+    if (!days){ toast('Vyplň počet dní (1–60)'); return false; }
+    const start = c ? c.start : ($('#adate').value || dkey(st));
+    let doses = buildDoses(start, times, days);
+    if (!doses){ toast('Zkontroluj pořadí časů'); return false; }
+    // při úpravě se minulé a už zapsané dávky nemění
+    if (c) doses = doses.map((at,j) => j<c.doses.length && (c.doses[j]<=Date.now() || givenDose(c,j)) ? c.doses[j] : at);
+    const x = { id: c?c.id:uid(), med, dose, start, times:[...times], days, doses, created: c?c.created:Date.now(), ended: 0 };
+    saveCourse(x); sel = dkey(new Date()); toast(c?'Uloženo':'Antibiotika nastavena ✓');
+    const nx = doses.find((at,j) => at>Date.now() && !givenDose(x,j));
+    if (!c && rset.alarm && nx) abxAlarm(nx);
+  });
+  const getDays = () => { const v = $('#adays').value.trim(); return /^\d{1,2}$/.test(v) && +v>=1 && +v<=60 ? +v : 0; };
+  const spread = () => { const f = toMin($('#afirst').value || hm(st.getTime())); times = Array.from({length:n}, (_,i) => { const m = (f+i*1440/n)%1440; return pad(Math.floor(m/60))+':'+pad(m%60); }); };
+  const sum = () => {
+    const days = getDays();
+    $('#adc').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', +b.dataset.d===days));
+    const d = n && days ? buildDoses(c?c.start:($('#adate').value||dkey(st)), times, days) : null;
+    $('#asum').textContent = d ? `Celkem ${d.length} ${doseWord(d.length)}, poslední ${whenTxt(d[d.length-1])}.${c?' Změna časů platí jen pro další dávky.':''}`
+      : n && days ? 'Časy musí jít po sobě od první dávky a vejít se do 24 hodin.' : 'Kolikrát denně a kolik dní vyplň podle toho, co předepsal lékař.';
+  };
+  const drawTimes = () => {
+    $('#atimes').style.display = n>1 || c ? '' : 'none';
+    $('#atimes').innerHTML = times.map((t,i) => (i || c) ? `<div class="field"><label>${i+1}. dávka</label><input type="time" data-i="${i}" value="${t}"></div>` : '').join('');
+    $('#atimes').querySelectorAll('input').forEach(x => x.addEventListener('input', () => { if (x.value){ times[+x.dataset.i] = x.value; touched = true; sum(); } }));
+  };
+  if (!c){
+    $('#an').querySelectorAll('.chip').forEach(b => b.onclick = () => { n = +b.dataset.n; touched = false; $('#an').querySelectorAll('.chip').forEach(x=>x.classList.toggle('on', x===b)); spread(); drawTimes(); sum(); });
+    $('#afirst').addEventListener('input', () => { if (!n || !$('#afirst').value) return; if (touched) times[0] = $('#afirst').value; else spread(); drawTimes(); sum(); });
+    $('#adate').addEventListener('input', sum);
+  }
+  $('#adays').addEventListener('input', sum);
+  $('#adc').querySelectorAll('.chip').forEach(b => b.onclick = () => { $('#adays').value = b.dataset.d; sum(); });
+  drawTimes(); sum();
+}
+
+/* srovná připomínky na serveru s rozpisem dávek */
+let abxT = null, abxFail = false;
+function queueAbx(){ clearTimeout(abxT); abxT = setTimeout(syncAbx, 700); }
+function syncAbx(){
+  // rozhodovat jen podle čerstvých dat ze serveru, jinak bychom vrátili připomínku dávky, kterou zapsal partner
+  if (!fb || !pushReady() || !got.entries || !got.courses || !got.rems || abxFail) return;
+  const soon = Date.now()+60000, want = new Map(), firing = new Set();
+  Object.values(db.courses).filter(courseOn).forEach(c => c.doses.forEach((at,j) => {
+    if (givenDose(c,j)) return;
+    const id = c.id+'-'+j;
+    if (at<=soon){ firing.add(id); return; }   // tuhle už právě odesílá server
+    want.set(id, { id, at, entry:c.id, kind:'abx', title:'💊 Čas na antibiotika', body:`${abxName(c)} · ${j+1}. dávka z ${c.doses.length}` });
+  }));
+  const have = new Map(rems.filter(r=>r.kind==='abx').map(r=>[r.id,r]));
+  const ref = id => fb.api.doc(fb.fs,'families',family,'reminders',id);
+  const ops = [];
+  want.forEach((r,id) => { const h = have.get(id); if (!h || h.at!==r.at || h.body!==r.body || h.title!==r.title) ops.push(b=>b.set(ref(id), r)); });
+  have.forEach((r,id) => { if (!want.has(id) && !(firing.has(id) && r.at<=soon)) ops.push(b=>b.delete(ref(id))); });
+  for (let i=0; i<ops.length; i+=400){
+    const b = fb.api.writeBatch(fb.fs); ops.slice(i,i+400).forEach(f=>f(b));
+    b.commit().catch(err => { console.error(err); abxFail = true; setTimeout(() => { abxFail = false; queueAbx(); }, 60000); toast('Upozornění se nepodařilo uložit'); });
+  }
 }
 
 function del(id){
@@ -869,7 +1117,7 @@ $('#importFile').onchange = async ev => {
     const data = JSON.parse(await f.text());
     if (!data || !Array.isArray(data.entries)) throw 0;
     if (!confirm(`Načíst zálohu s ${data.entries.length} záznamy? Současná data budou nahrazena.`)) return;
-    replaceAll(data.entries); if (data.name) saveName(data.name); closeSheet(); render(); toast('Záloha obnovena ✓');
+    replaceAll(data.entries, data.courses||{}); if (data.name) saveName(data.name); closeSheet(); render(); toast('Záloha obnovena ✓');
   } catch { alert('Tohle není platný soubor se zálohou.'); }
 };
 
